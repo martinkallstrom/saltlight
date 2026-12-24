@@ -517,10 +517,13 @@ function drawParcel(ctx, cx, cy, size, amount) {
 // the swell carries it in a curve back to the tile it was picked up from.
 const PARCEL_THROW = 120; // how far past the pier the curve is pulled
 const PARCEL_LIFT = 14; // ticks it takes to come up onto the deck at the end
+const TRAIL_EVERY = 6; // ticks between the rings it leaves behind
+const TRAIL_LIFE = 48; // how long each ring lasts
 
-function driftingParcel(state, alpha) {
+// `ago` looks back along the way it came, in ticks.
+function driftingParcel(state, alpha, ago = 0) {
   const { x, y, upright, age, ticks } = state.adrift;
-  const now = age - 1 + alpha;
+  const now = age - 1 + alpha - ago;
   const t = clamp01(now / (ticks - PARCEL_LIFT));
   const go = 1 - (1 - t) ** 1.8; // thrown fast, arrives slowly
   const x0 = x + COURIER_SIZE / 2;
@@ -538,7 +541,8 @@ function driftingParcel(state, alpha) {
   };
 }
 
-// Afloat it bobs, tilts and leaves rings on the water. The piers stand over
+// Afloat it bobs and tilts, and leaves a trail of rings that stay where they
+// were made and fade, so the way it went can be read at a glance. The piers stand over
 // the water, so it passes under them: drawn once before the deck, and once
 // after it, faint, as if seen between the planks. `overDeck` picks which.
 function drawAdrift(ctx, state, alpha, time, lamp, overDeck) {
@@ -552,20 +556,22 @@ function drawAdrift(ctx, state, alpha, time, lamp, overDeck) {
       for (const t of PIER_TILES) ctx.rect(t.x, t.y, TILE, TILE);
       ctx.clip();
     }
-    ctx.globalAlpha = Math.max(thrown, mix(0.4, 1, clamp01(p.lift * 2.5)));
+    ctx.globalAlpha = Math.max(thrown, mix(0.6, 1, clamp01(p.lift * 2.5)));
     drawFloating(ctx, p, time, amount);
     ctx.restore();
     return;
   }
-  if (p.lift > 0) return;
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 3; i++) {
-    const t = (time / 26 + i / 3) % 1;
-    ctx.strokeStyle = `rgba(${FOAM}, ${((1 - t) * 0.55).toFixed(3)})`;
+  ctx.lineWidth = 1.5;
+  for (let ago = p.now % TRAIL_EVERY; ago < TRAIL_LIFE && ago <= p.now; ago += TRAIL_EVERY) {
+    const ring = driftingParcel(state, alpha, ago);
+    if (ring.lift > 0) continue;
+    const t = ago / TRAIL_LIFE;
+    ctx.strokeStyle = `rgba(${FOAM}, ${((1 - t) * 0.6).toFixed(3)})`;
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 5, 9 + t * 15, 4 + t * 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(ring.x, ring.y + 5, 8 + t * 14, 3.5 + t * 6.5, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
+  if (p.lift > 0) return;
   drawFloating(ctx, p, time, amount);
 }
 
@@ -574,6 +580,12 @@ function drawFloating(ctx, p, time, amount) {
   ctx.save();
   ctx.translate(p.x, p.y + Math.sin(time * 0.22) * 2 * sway - Math.sin(p.lift * Math.PI) * 9);
   ctx.rotate(Math.sin(time * 0.15) * 0.28 * sway);
+  // a pale sheen of foam around it, so it is easy to follow in the dark
+  const sheen = ctx.createRadialGradient(0, 0, 6, 0, 0, 26);
+  sheen.addColorStop(0, `rgba(${FOAM}, ${(0.45 * sway).toFixed(3)})`);
+  sheen.addColorStop(1, `rgba(${FOAM}, 0)`);
+  ctx.fillStyle = sheen;
+  ctx.fillRect(-26, -26, 52, 52);
   drawParcel(ctx, 0, 0, 16, amount);
   ctx.restore();
 }
