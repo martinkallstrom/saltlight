@@ -4,8 +4,10 @@
 //
 // A courier works a harbour of wooden piers over water. A parcel appears on a
 // pier; walk over it to pick it up. A drop-off appears; walk onto it to
-// deliver. One point per delivery. Water cannot be walked on. A session lasts
-// 45 seconds.
+// deliver. One point per delivery. Water cannot be walked on. Now and then a
+// wave sweeps a stretch of pier: it is announced a moment before, and a
+// courier caught by it is washed off the stretch and drops the parcel, which
+// goes back to where it was picked up. A session lasts 45 seconds.
 
 export const meta = {
   name: 'saltlight',
@@ -30,6 +32,21 @@ export const SESSION_TICKS = 2700; // 45 seconds
 const REACH = 8; // a tile counts as touched when the courier overlaps it this deep
 const PARCEL_MIN_DISTANCE = 4; // tiles, from the courier
 const DROP_MIN_DISTANCE = 6; // tiles, from where the parcel was
+
+// Waves. All times are in ticks.
+export const WAVE_WARNING = 72; // a stretch is marked this long before the wave hits (1.2 s)
+export const WAVE_SWEEP = 36; // how long the wave is on the deck
+const WAVE_FIRST = 180; // no wave in the first three seconds
+const WAVE_GAP = 100; // from one warning to the next: this, plus up to...
+const WAVE_GAP_SPREAD = 90; // ...this much more, decided by the seed
+const WAVE_NEAR = 7; // waves break within this many tiles of the courier...
+const WAVE_AIMED = 2; // ...and this many in every...
+const WAVE_AIMED_OF = 3; // ...this many break on the courier's way to its target
+const WAVE_AHEAD = 4; // an aimed wave lands at least this many tiles ahead
+const WAVE_WIDTH = 2; // a wave only crosses piers up to this wide
+const WAVE_LENGTH = 3; // and covers up to this many tiles along them
+const WAVE_GRACE = 6; // the courier is caught only when this deep into a swept tile
+export const WASH_TICKS = 36; // how long being washed away takes
 
 // '.' pier, '~' water, '#' a crate standing on a pier.
 // Three finger piers and a narrow jetty reach out from the quay along the
@@ -78,6 +95,85 @@ function reachableTiles() {
     .sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
+// --- stretches: the pieces of pier a wave can sweep ---
+
+// A stretch runs the whole width of a pier for up to three tiles of its
+// length, so a wave on it cannot be side-stepped: wait for it, beat it, or
+// take the other way round. `exits` are the dry tiles at its ends.
+export const STRETCHES = findStretches();
+
+function findStretches() {
+  const found = new Map();
+  for (const upright of [true, false]) {
+    // A pier that runs up and down is cut into slices row by row; one that
+    // runs across, column by column. `a` counts across the pier, `b` along it.
+    const reach = upright ? COLS : ROWS;
+    const length = upright ? ROWS : COLS;
+    const open = (a, b) => !(upright ? solid(a, b) : solid(b, a));
+    const slices = [];
+    for (let b = 0; b < length; b++) {
+      slices.push([]);
+      for (let a = 0; a < reach; a++) {
+        if (!open(a, b)) continue;
+        let end = a;
+        while (open(end + 1, b)) end++;
+        if (end - a < WAVE_WIDTH) slices[b].push({ from: a, to: end, b, taken: false });
+        a = end;
+      }
+    }
+    // Slices that follow one another along the pier form a chain.
+    for (let b = 0; b < length; b++) {
+      for (const first of slices[b]) {
+        if (first.taken) continue;
+        const chain = [first];
+        for (let next = first; next; ) {
+          const last = next;
+          next = (slices[last.b + 1] || []).find((s) => s.from <= last.to && s.to >= last.from);
+          if (next) {
+            next.taken = true;
+            chain.push(next);
+          }
+        }
+        if (chain.length < 2) continue;
+        const size = Math.min(WAVE_LENGTH, chain.length);
+        for (let i = 0; i + size <= chain.length; i++) {
+          const tiles = [];
+          for (const slice of chain.slice(i, i + size)) {
+            for (let a = slice.from; a <= slice.to; a++) {
+              tiles.push(upright ? { col: a, row: slice.b } : { col: slice.b, row: a });
+            }
+          }
+          tiles.sort((p, q) => p.row - q.row || p.col - q.col);
+          found.set(tiles.map((t) => t.row * COLS + t.col).join(','), { tiles, upright });
+        }
+      }
+    }
+  }
+  return [...found.values()].map(({ tiles, upright }) => {
+    const inside = new Set(tiles.map((t) => t.row * COLS + t.col));
+    const exits = [];
+    for (const t of tiles) {
+      for (const [dc, dr] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const col = t.col + dc;
+        const row = t.row + dr;
+        const key = row * COLS + col;
+        if (solid(col, row) || inside.has(key) || exits.some((e) => e.col === col && e.row === row)) continue;
+        exits.push({ col, row });
+      }
+    }
+    return { tiles, exits, upright };
+  }).filter((stretch) => stretch.exits.length > 0);
+}
+
+function shareTile(a, b) {
+  return a.some((p) => b.some((q) => p.col === q.col && p.row === q.row));
+}
+
+// Two stretches clash when a courier washed off one could land in the other.
+function clash(a, b) {
+  return shareTile(a.tiles, b.tiles) || shareTile(a.exits, b.tiles) || shareTile(a.tiles, b.exits);
+}
+
 // --- random numbers: an integer generator whose whole state is state.rng ---
 
 function seedToRng(seed) {
@@ -123,11 +219,17 @@ function free(x, y) {
   return !solid(c0, r0) && !solid(c1, r0) && !solid(c0, r1) && !solid(c1, r1);
 }
 
-function touches(s, tile) {
-  const x = tile.col * TILE + REACH;
-  const y = tile.row * TILE + REACH;
-  const size = TILE - 2 * REACH;
+// Does the courier's box reach at least `depth` units into this tile?
+function touches(s, tile, depth = REACH) {
+  const x = tile.col * TILE + depth;
+  const y = tile.row * TILE + depth;
+  const size = TILE - 2 * depth;
   return s.x < x + size && s.x + COURIER_SIZE > x && s.y < y + size && s.y + COURIER_SIZE > y;
+}
+
+// Whole-number division that rounds towards zero.
+function divide(n, d) {
+  return (n - (n % d)) / d;
 }
 
 // When a straight move is blocked by a corner the courier only just clips,
@@ -184,6 +286,106 @@ function move(s, input) {
   }
 }
 
+// --- waves ---
+
+function stretchDistance(stretch, tile) {
+  let best = COLS + ROWS;
+  for (const t of stretch.tiles) best = Math.min(best, distance(t, tile));
+  return best;
+}
+
+// Steps to walk from a tile to every other tile, -1 where there is no way.
+function walkDistances(from) {
+  const steps = new Array(COLS * ROWS).fill(-1);
+  const queue = [from];
+  steps[from.row * COLS + from.col] = 0;
+  for (let head = 0; head < queue.length; head++) {
+    const { col, row } = queue[head];
+    for (const [dc, dr] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const key = (row + dr) * COLS + col + dc;
+      if (solid(col + dc, row + dr) || steps[key] >= 0) continue;
+      steps[key] = steps[row * COLS + col] + 1;
+      queue.push({ col: col + dc, row: row + dr });
+    }
+  }
+  return steps;
+}
+
+// Mark a seeded random stretch. It will be swept after the warning. Most
+// waves are aimed: they land on a shortest way from the courier to its
+// target, a few tiles ahead, so there is something to decide. The rest land
+// anywhere nearby.
+function startWave(s) {
+  const here = courierTile(s);
+  const goal = s.carrying ? s.drop : s.parcel;
+  const aimed = roll(s, WAVE_AIMED_OF) < WAVE_AIMED;
+  const clear = [];
+  for (let i = 0; i < STRETCHES.length; i++) {
+    if (!s.waves.some((w) => clash(STRETCHES[w.stretch], STRETCHES[i]))) clear.push(i);
+  }
+  let choices = clear.filter((i) => stretchDistance(STRETCHES[i], here) <= WAVE_NEAR);
+  if (aimed) {
+    const fromHere = walkDistances(here);
+    const fromGoal = walkDistances(goal);
+    const whole = fromHere[goal.row * COLS + goal.col];
+    const onTheWay = clear.filter((i) => STRETCHES[i].tiles.some((t) => {
+      const key = t.row * COLS + t.col;
+      return fromHere[key] >= WAVE_AHEAD && fromHere[key] + fromGoal[key] === whole;
+    }));
+    if (onTheWay.length > 0) choices = onTheWay;
+  }
+  if (choices.length === 0) choices = clear;
+  if (choices.length === 0) return;
+  s.waves.push({ stretch: choices[roll(s, choices.length)], age: 0 });
+}
+
+// The wave has the courier: drop the parcel and wash the courier off the
+// stretch, out of the end that is farthest from where it was heading.
+function washAway(s, stretch) {
+  const here = courierTile(s);
+  const goal = s.carrying ? s.drop : s.parcel;
+  let out = stretch.exits[0];
+  for (const exit of stretch.exits) {
+    const farther = distance(exit, goal) - distance(out, goal);
+    if (farther > 0 || (farther === 0 && distance(exit, here) < distance(out, here))) out = exit;
+  }
+  s.wash = { fromX: s.x, fromY: s.y, toX: out.col * TILE + PAD, toY: out.row * TILE + PAD, age: 0 };
+  if (s.carrying) {
+    s.carrying = false;
+    s.parcel = s.home; // back where it was picked up; the drop-off stays where it is
+  }
+}
+
+function stepWaves(s) {
+  for (const wave of s.waves) wave.age += 1;
+  s.waves = s.waves.filter((wave) => wave.age < WAVE_WARNING + WAVE_SWEEP);
+
+  s.nextWave -= 1;
+  if (s.nextWave <= 0) {
+    startWave(s);
+    s.nextWave = WAVE_GAP + roll(s, WAVE_GAP_SPREAD);
+  }
+
+  if (s.wash) return;
+  for (const wave of s.waves) {
+    if (wave.age < WAVE_WARNING) continue;
+    const stretch = STRETCHES[wave.stretch];
+    if (stretch.tiles.some((tile) => touches(s, tile, WAVE_GRACE))) {
+      washAway(s, stretch);
+      return;
+    }
+  }
+}
+
+// While washed away the courier slides to its landing place and cannot steer.
+function stepWash(s) {
+  const w = s.wash;
+  w.age += 1;
+  s.x = w.fromX + divide((w.toX - w.fromX) * w.age, WASH_TICKS);
+  s.y = w.fromY + divide((w.toY - w.fromY) * w.age, WASH_TICKS);
+  if (w.age >= WASH_TICKS) s.wash = null;
+}
+
 // --- the game module ---
 
 export function init(seed) {
@@ -198,6 +400,10 @@ export function init(seed) {
     drop: null, // the drop-off tile, or null until a parcel is picked up
     score: 0,
     delivered: null, // the last delivery { col, row, tick }, for the renderer
+    home: null, // the tile the carried parcel was picked up from
+    waves: [], // { stretch, age }: an index into STRETCHES and ticks since the warning began
+    nextWave: WAVE_FIRST, // ticks until the next warning
+    wash: null, // { fromX, fromY, toX, toY, age } while the courier is being washed away
   };
   s.parcel = pickTile(s, START, PARCEL_MIN_DISTANCE);
   return s;
@@ -212,19 +418,26 @@ export function step(state, input) {
   // share a fingerprint, and a replay with one input changed is caught.
   s.trail = Math.imul(s.trail ^ (input & 31), 0x01000193) >>> 0;
 
-  move(s, input);
-
-  if (!s.carrying && touches(s, s.parcel)) {
-    s.carrying = true;
-    s.drop = pickTile(s, s.parcel, DROP_MIN_DISTANCE);
-    s.parcel = null;
-  } else if (s.carrying && touches(s, s.drop)) {
-    s.carrying = false;
-    s.score += 1;
-    s.delivered = { col: s.drop.col, row: s.drop.row, tick: s.tick };
-    s.drop = null;
-    s.parcel = pickTile(s, courierTile(s), PARCEL_MIN_DISTANCE);
+  if (s.wash) {
+    stepWash(s);
+  } else {
+    move(s, input);
+    if (!s.carrying && touches(s, s.parcel)) {
+      s.carrying = true;
+      s.home = s.parcel;
+      if (!s.drop) s.drop = pickTile(s, s.parcel, DROP_MIN_DISTANCE); // a dropped parcel keeps its drop-off
+      s.parcel = null;
+    } else if (s.carrying && touches(s, s.drop)) {
+      s.carrying = false;
+      s.score += 1;
+      s.delivered = { col: s.drop.col, row: s.drop.row, tick: s.tick };
+      s.drop = null;
+      s.home = null;
+      s.parcel = pickTile(s, courierTile(s), PARCEL_MIN_DISTANCE);
+    }
   }
+
+  stepWaves(s);
 
   s.tick += 1;
   return s;
@@ -258,9 +471,17 @@ export function observe(state) {
       col: tile.col,
       row: tile.row,
       carrying: state.carrying,
+      washed: state.wash !== null, // being washed away: input is ignored until it lands
     },
     parcel: state.parcel, // { col, row } or null while carried
-    dropoff: state.drop, // { col, row } or null until a parcel is picked up
+    dropoff: state.drop, // { col, row } or null until a parcel is first picked up
     target: state.carrying ? state.drop : state.parcel, // where to walk next
+    // Stretches of pier a wave is about to sweep or is sweeping. A courier on
+    // one of these tiles while hitsIn is 0 is washed away and drops the parcel.
+    waves: state.waves.map((wave) => ({
+      tiles: STRETCHES[wave.stretch].tiles,
+      hitsIn: Math.max(0, WAVE_WARNING - wave.age), // ticks until the wave arrives
+      clearsIn: WAVE_WARNING + WAVE_SWEEP - wave.age, // ticks until the stretch is safe again
+    })),
   };
 }

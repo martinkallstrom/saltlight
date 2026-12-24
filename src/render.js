@@ -19,6 +19,10 @@ import {
   MAP,
   COURIER_SIZE,
   SESSION_TICKS,
+  STRETCHES,
+  WAVE_WARNING,
+  WAVE_SWEEP,
+  WASH_TICKS,
 } from './game.js';
 
 const FONT = 'system-ui, sans-serif';
@@ -52,6 +56,7 @@ const LIGHT = [
 const WARM = [255, 222, 164]; // things the lantern lights
 const COOL = [176, 196, 226]; // the same things by night light alone
 const DARK = '#0a111d';
+const FOAM = '204, 224, 250'; // waves and their warnings: pale and cold
 
 const LIGHTHOUSE = { x: 18.5 * TILE, y: OFFSET_Y + 3.35 * TILE }; // the foot of the tower, on a rock in open water
 const BEAM_TURN = 560; // ticks for one turn of the lighthouse beam
@@ -77,8 +82,8 @@ function noise(n) {
 
 // How much lantern light reaches a point: 1 at the lantern, 0 beyond its reach.
 function lightAt(lamp, x, y) {
-  const d = Math.hypot(x - lamp.x, y - lamp.y) / (LIGHT_RADIUS * 0.8);
-  return clamp01(1 - d) ** 1.4;
+  const d = Math.hypot(x - lamp.x, y - lamp.y) / (LIGHT_RADIUS * 0.8 * lamp.power);
+  return clamp01(1 - d) ** 1.4 * lamp.power;
 }
 
 // A colour between night-lit and lantern-lit.
@@ -135,8 +140,8 @@ function drawWater(ctx, frame, time, lamp) {
   ctx.globalAlpha = 1;
 
   // The lantern on the water: a low warm smear, much weaker than on the deck.
-  const glow = ctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, LIGHT_RADIUS * 0.75);
-  glow.addColorStop(0, 'rgba(255, 196, 120, 0.2)');
+  const glow = ctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, LIGHT_RADIUS * 0.75 * lamp.power);
+  glow.addColorStop(0, `rgba(255, 196, 120, ${0.2 * lamp.power})`);
   glow.addColorStop(0.5, 'rgba(255, 180, 110, 0.06)');
   glow.addColorStop(1, 'rgba(255, 180, 110, 0)');
   ctx.globalCompositeOperation = 'lighter';
@@ -276,7 +281,7 @@ function drawDeck(ctx, lamp, time) {
 
   // 2. the light that reaches them
   const flicker = 1 + 0.018 * Math.sin(time * 0.31) + 0.012 * Math.sin(time * 0.83 + 1);
-  const light = ctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, LIGHT_RADIUS * flicker);
+  const light = ctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, LIGHT_RADIUS * flicker * lamp.power);
   for (const [stop, colour] of LIGHT) light.addColorStop(stop, colour);
   ctx.globalCompositeOperation = 'multiply';
   ctx.fillStyle = light;
@@ -304,6 +309,97 @@ function drawDeck(ctx, lamp, time) {
   ctx.fillStyle = DECK_RIM;
   for (const t of PIER_TILES) {
     if (!isPier(t.col, t.row - 1)) ctx.fillRect(t.x, t.y, TILE, 1);
+  }
+}
+
+// --- waves ---
+
+// A wave crosses a pier from the open side: left to right over a pier that
+// runs up and down, top to bottom over one that runs across.
+//
+// The warning has to be readable from anywhere, in the dark, at a glance:
+// the stretch is outlined and blinks faster as the wave nears, a wash of
+// pale water spreads over it, and foam builds along the edge the wave will
+// come over. Then the wave itself: a bright crest that runs across the deck
+// and out the other side, leaving foam that drains away.
+function drawWaves(ctx, state, time) {
+  for (const wave of state.waves) {
+    const stretch = STRETCHES[wave.stretch];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const t of stretch.tiles) {
+      x0 = Math.min(x0, t.col * TILE);
+      y0 = Math.min(y0, OFFSET_Y + t.row * TILE);
+      x1 = Math.max(x1, (t.col + 1) * TILE);
+      y1 = Math.max(y1, OFFSET_Y + (t.row + 1) * TILE);
+    }
+    const inStretch = (col, row) => stretch.tiles.some((t) => t.col === col && t.row === row);
+    const span = stretch.upright ? x1 - x0 : y1 - y0; // how far the wave travels over the deck
+
+    ctx.save();
+    ctx.beginPath();
+    for (const t of stretch.tiles) ctx.rect(t.col * TILE, OFFSET_Y + t.row * TILE, TILE, TILE);
+    ctx.clip();
+
+    if (wave.age < WAVE_WARNING) {
+      const near = wave.age / WAVE_WARNING; // 0 just marked, 1 about to hit
+      const blink = 0.5 + 0.5 * Math.sin(wave.age * 0.2 + wave.age * wave.age * 0.0042);
+      ctx.fillStyle = `rgba(${FOAM}, ${(0.07 + near * 0.16 + blink * 0.05).toFixed(3)})`;
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      // foam building on the edge the wave comes over
+      const depth = 3 + near * 9 + Math.sin(time * 0.4) * 1.5;
+      ctx.fillStyle = `rgba(${FOAM}, ${(0.35 + near * 0.4).toFixed(3)})`;
+      if (stretch.upright) ctx.fillRect(x0, y0, depth, y1 - y0);
+      else ctx.fillRect(x0, y0, x1 - x0, depth);
+      ctx.fillStyle = `rgba(${FOAM}, ${(0.5 + near * 0.4).toFixed(3)})`;
+      for (let i = 0; i < 9; i++) {
+        const along = noise(i * 13 + wave.stretch) * (stretch.upright ? y1 - y0 : x1 - x0);
+        const reach = depth + noise(i * 17 + Math.floor(time / 5)) * 7;
+        if (stretch.upright) ctx.fillRect(x0 + reach, y0 + along, 2, 2);
+        else ctx.fillRect(x0 + along, y0 + reach, 2, 2);
+      }
+      ctx.restore();
+      // the outline, on the edges of the stretch
+      ctx.strokeStyle = `rgba(${FOAM}, ${(0.3 + blink * 0.6).toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const t of stretch.tiles) {
+        const x = t.col * TILE, y = OFFSET_Y + t.row * TILE;
+        if (!inStretch(t.col, t.row - 1)) { ctx.moveTo(x, y + 1); ctx.lineTo(x + TILE, y + 1); }
+        if (!inStretch(t.col, t.row + 1)) { ctx.moveTo(x, y + TILE - 1); ctx.lineTo(x + TILE, y + TILE - 1); }
+        if (!inStretch(t.col - 1, t.row)) { ctx.moveTo(x + 1, y); ctx.lineTo(x + 1, y + TILE); }
+        if (!inStretch(t.col + 1, t.row)) { ctx.moveTo(x + TILE - 1, y); ctx.lineTo(x + TILE - 1, y + TILE); }
+      }
+      ctx.stroke();
+      continue;
+    }
+
+    const across = (wave.age - WAVE_WARNING) / WAVE_SWEEP; // 0 arriving, 1 gone
+    const crest = across * (span + 34) - 6; // the crest runs on past the far edge
+    const drain = 1 - across;
+    // the water behind the crest
+    ctx.fillStyle = `rgba(${FOAM}, ${(0.16 + drain * 0.34).toFixed(3)})`;
+    if (stretch.upright) ctx.fillRect(x0, y0, Math.max(0, crest), y1 - y0);
+    else ctx.fillRect(x0, y0, x1 - x0, Math.max(0, crest));
+    // foam breaking up as it drains
+    ctx.fillStyle = `rgba(${FOAM}, ${(0.3 + drain * 0.5).toFixed(3)})`;
+    for (let i = 0; i < 26; i++) {
+      const u = noise(i * 7 + wave.stretch * 3) * span;
+      const v = noise(i * 11 + wave.stretch * 5) * (stretch.upright ? y1 - y0 : x1 - x0);
+      if (u > crest) continue;
+      const size = 1 + noise(i * 5) * 2.5 * drain;
+      if (stretch.upright) ctx.fillRect(x0 + u, y0 + v, size, size);
+      else ctx.fillRect(x0 + v, y0 + u, size, size);
+    }
+    ctx.restore();
+    // the crest itself, wider than the pier: it comes from the water and goes back to it
+    ctx.fillStyle = `rgba(${FOAM}, ${(0.35 + drain * 0.55).toFixed(3)})`;
+    if (stretch.upright) {
+      ctx.fillRect(x0 + crest - 5, y0 - 3, 6, y1 - y0 + 6);
+      ctx.fillRect(x0 + crest - 11, y0 + 2, 3, y1 - y0 - 4);
+    } else {
+      ctx.fillRect(x0 - 3, y0 + crest - 5, x1 - x0 + 6, 6);
+      ctx.fillRect(x0 + 2, y0 + crest - 11, x1 - x0 - 4, 3);
+    }
   }
 }
 
@@ -428,7 +524,7 @@ function drawDelivery(ctx, state) {
 // The courier: still a box, in an oilskin, standing in its own light.
 function drawCourier(ctx, state, x, y, lamp, time) {
   // the lantern's glow, under the courier so the box keeps its shape
-  const flicker = 0.9 + 0.1 * Math.sin(time * 0.31) * Math.sin(time * 0.83 + 1);
+  const flicker = (0.9 + 0.1 * Math.sin(time * 0.31) * Math.sin(time * 0.83 + 1)) * lamp.power;
   const glow = ctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, 40);
   glow.addColorStop(0, `rgba(255, 208, 134, ${0.6 * flicker})`);
   glow.addColorStop(0.35, `rgba(255, 180, 100, ${0.2 * flicker})`);
@@ -448,6 +544,18 @@ function drawCourier(ctx, state, x, y, lamp, time) {
   ctx.lineWidth = 1;
   ctx.strokeRect(x + 0.5, y + 0.5, COURIER_SIZE - 1, COURIER_SIZE - 1);
   if (state.carrying) drawParcel(ctx, x + COURIER_SIZE / 2 - 2, y + COURIER_SIZE / 2 - 3, 12, 1);
+
+  // being washed away: foam around the box
+  if (state.wash) {
+    const fade = 1 - state.wash.age / WASH_TICKS;
+    ctx.strokeStyle = `rgba(${FOAM}, ${(0.25 + fade * 0.6).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.lineDashOffset = -time * 1.5;
+    ctx.strokeRect(x - 4, y - 4, COURIER_SIZE + 8, COURIER_SIZE + 8);
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+  }
 
   // the lantern itself: a dark frame and a flame
   ctx.fillStyle = '#231a10';
@@ -493,13 +601,17 @@ export function render(ctx, state, frame) {
   const time = prev.tick + frame.alpha; // rain and light move with the simulation, so a paused game holds still
   const x = mix(prev.x, state.x, frame.alpha);
   const y = mix(prev.y, state.y, frame.alpha) + OFFSET_Y;
-  const lamp = { x: x + COURIER_SIZE - 1, y: y + 7 }; // held at the courier's side
+  // The lantern, held at the courier's side. A wave all but puts it out; it
+  // comes back as the courier finds its feet.
+  const doused = state.wash ? 1 - (state.wash.age / WASH_TICKS) ** 2 : 0;
+  const lamp = { x: x + COURIER_SIZE - 1, y: y + 7, power: 1 - doused * 0.5 };
 
   drawWater(ctx, frame, time, lamp);
   drawLighthouse(ctx, time);
   drawDeckFronts(ctx);
   drawDeck(ctx, lamp, time);
   drawSplashes(ctx, time, lamp);
+  drawWaves(ctx, state, time);
   if (state.drop) drawDropoff(ctx, state.drop, time, lamp);
   drawDelivery(ctx, state);
   if (state.parcel) {
