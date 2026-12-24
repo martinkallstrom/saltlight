@@ -629,6 +629,37 @@ function drawDelivery(ctx, state) {
   ctx.strokeRect(d.col * TILE + 4 - grow, OFFSET_Y + d.row * TILE + 4 - grow, TILE - 8 + grow * 2, TILE - 8 + grow * 2);
 }
 
+// A short word in lantern light, outlined so it reads over anything.
+function drawWord(ctx, word, x, y, size, alpha) {
+  ctx.globalAlpha = alpha;
+  ctx.font = `700 ${Math.round(size)}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = DARK;
+  ctx.strokeText(word, x, y);
+  ctx.fillStyle = lit(1);
+  ctx.fillText(word, x, y);
+  ctx.globalAlpha = 1;
+}
+
+// "x2" over the courier's head while the parcel it carries is worth two. It
+// jumps out as the courier steps off the marked planks, then settles. When
+// that parcel is delivered, "+2" rises from the drop-off.
+function drawWorth(ctx, state, x, y, time) {
+  const d = state.delivered;
+  if (d && d.worth > 1 && time - d.tick < 50) {
+    const t = clamp01((time - d.tick) / 50);
+    drawWord(ctx, '+2', d.col * TILE + TILE / 2, OFFSET_Y + Math.max(d.row, 1) * TILE + 4 - t * 12, 20, 1 - t * t);
+  }
+  if (!state.carrying || state.worth < 2) return;
+  const age = state.braved ? time - state.braved.tick : 99;
+  const pop = clamp01(1 - age / 18);
+  const top = y < 24 ? y + COURIER_SIZE + 14 : y - 5 - pop * 4; // below the courier when there is no room above
+  drawWord(ctx, '\u00d72', x + COURIER_SIZE / 2, top, 13 + pop * 11, 1);
+}
+
 // The courier: still a box, in an oilskin, standing in its own light.
 function drawCourier(ctx, state, x, y, lamp, time) {
   // the lantern's glow, under the courier so the box keeps its shape
@@ -738,5 +769,6 @@ export function render(ctx, state, frame) {
   drawBeam(ctx, time);
   drawRain(ctx, frame, clock, lamp, rough);
   drawVignette(ctx, frame);
+  drawWorth(ctx, state, x, y, time);
   drawHud(ctx, state, frame);
 }
