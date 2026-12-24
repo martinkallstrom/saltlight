@@ -7,7 +7,8 @@
 // deliver. One point per delivery. Water cannot be walked on. Now and then a
 // wave sweeps a stretch of pier: it is announced a moment before, and a
 // courier caught by it is washed off the stretch and drops the parcel, which
-// goes back to where it was picked up. A session lasts 45 seconds: it starts
+// goes back to where it was picked up. A parcel carried right through a marked
+// stretch before the wave lands is worth two. A session lasts 45 seconds: it starts
 // almost calm, and for the last fifteen seconds a storm is on.
 
 export const meta = {
@@ -63,6 +64,9 @@ const WAVE_WIDTH = 2; // a wave only crosses piers up to this wide
 const WAVE_LENGTH = 3; // and covers up to this many tiles along them
 const WAVE_GRACE = 6; // the courier is caught only when this deep into a swept tile
 export const WASH_TICKS = 36; // how long being washed away takes
+
+// Nerve. Carrying the parcel through a marked stretch pays double.
+const NERVE_CROSSING = 3; // tiles between where the courier stepped on and where it stepped off
 
 // '.' pier, '~' water, '#' a crate standing on a pier.
 // Three finger piers and a narrow jetty reach out from the quay along the
@@ -366,6 +370,8 @@ function washAway(s, stretch) {
     if (farther > 0 || (farther === 0 && distance(exit, here) < distance(out, here))) out = exit;
   }
   s.wash = { fromX: s.x, fromY: s.y, toX: out.col * TILE + PAD, toY: out.row * TILE + PAD, age: 0 };
+  s.crossing = null;
+  s.worth = 1; // the nerve is gone with the parcel
   if (s.carrying) {
     s.carrying = false;
     s.parcel = s.home; // back where it was picked up; the drop-off stays where it is
@@ -394,6 +400,27 @@ function stepWaves(s) {
   }
 }
 
+// Carry the parcel in at one end of a marked stretch and out at another before
+// the wave lands, and it is worth two. Stepping on and back off pays nothing.
+function stepNerve(s) {
+  if (!s.carrying || s.wash) {
+    s.crossing = null;
+    return;
+  }
+  const wave = s.waves.find((w) => w.age < WAVE_WARNING
+    && STRETCHES[w.stretch].tiles.some((tile) => touches(s, tile, WAVE_GRACE)));
+  const here = courierTile(s);
+  if (wave) {
+    if (!s.crossing || s.crossing.stretch !== wave.stretch) s.crossing = { stretch: wave.stretch, from: here };
+    return;
+  }
+  if (s.crossing && distance(s.crossing.from, here) >= NERVE_CROSSING && s.worth === 1) {
+    s.worth = 2;
+    s.braved = { col: here.col, row: here.row, tick: s.tick };
+  }
+  s.crossing = null;
+}
+
 // While washed away the courier slides to its landing place and cannot steer.
 function stepWash(s) {
   const w = s.wash;
@@ -420,6 +447,9 @@ export function init(seed) {
     home: null, // the tile the carried parcel was picked up from
     waves: [], // { stretch, age }: an index into STRETCHES and ticks since the warning began
     nextWave: WAVE_FIRST * WAVE_PACE_CALM, // until the next warning, in hundredths of a tick at normal pace
+    crossing: null, // { stretch, from } while the parcel is being carried over a marked stretch
+    worth: 1, // what the parcel pays when it is delivered
+    braved: null, // where and when a parcel last became worth two, for the renderer
     wash: null, // { fromX, fromY, toX, toY, age } while the courier is being washed away
   };
   s.parcel = pickTile(s, START, PARCEL_MIN_DISTANCE);
@@ -446,8 +476,9 @@ export function step(state, input) {
       s.parcel = null;
     } else if (s.carrying && touches(s, s.drop)) {
       s.carrying = false;
-      s.score += 1;
-      s.delivered = { col: s.drop.col, row: s.drop.row, tick: s.tick };
+      s.score += s.worth;
+      s.delivered = { col: s.drop.col, row: s.drop.row, tick: s.tick, worth: s.worth };
+      s.worth = 1;
       s.drop = null;
       s.home = null;
       s.parcel = pickTile(s, courierTile(s), PARCEL_MIN_DISTANCE);
@@ -455,6 +486,7 @@ export function step(state, input) {
   }
 
   stepWaves(s);
+  stepNerve(s);
 
   s.tick += 1;
   return s;
@@ -489,6 +521,7 @@ export function observe(state) {
       col: tile.col,
       row: tile.row,
       carrying: state.carrying,
+      worth: state.worth, // what the parcel pays: 2 once it has been carried through a marked stretch
       washed: state.wash !== null, // being washed away: input is ignored until it lands
     },
     parcel: state.parcel, // { col, row } or null while carried
