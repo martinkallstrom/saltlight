@@ -540,8 +540,8 @@ function driftingParcel(state, alpha, ago = 0) {
   const x2 = (state.parcel.col + 0.5) * TILE;
   const y2 = OFFSET_Y + (state.parcel.row + 0.5) * TILE;
   const x1 = x0 + (upright ? PARCEL_THROW : 0);
-  // Below the quay there is only a strip of water, so there the backwash pulls
-  // the parcel the other way, into the open water between the piers.
+  // Below the quay there is only a strip of water before the picture ends, so
+  // there the backwash pulls the parcel up, between the piers.
   const room = y0 + PARCEL_THROW < OFFSET_Y + ROWS * TILE;
   const y1 = y0 + (upright ? 0 : room ? PARCEL_THROW : -PARCEL_THROW);
   const a = (1 - go) ** 2, b = 2 * go * (1 - go), c = go ** 2;
