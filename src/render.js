@@ -368,10 +368,12 @@ function drawDeck(ctx, lamp, time) {
 // runs up and down, top to bottom over one that runs across.
 //
 // The warning has to be readable from anywhere, in the dark, at a glance:
-// the stretch is outlined and blinks faster as the wave nears, a wash of
-// pale water spreads over it, and foam builds along the edge the wave will
-// come over. Then the wave itself: a bright crest that runs across the deck
-// and out the other side, leaving foam that drains away.
+// the stretch is outlined and blinks faster as the wave nears. And it is a
+// clock: pale water fills the stretch from the edge the wave will come over,
+// at an even pace, and the wave lands the moment it is full. Half full means
+// half the time is left. Then the wave itself: the whole stretch is under
+// water, because all of it is dangerous, and a bright crest runs across and
+// out the other side while the water drains.
 function drawWaves(ctx, state, time) {
   for (const wave of state.waves) {
     const stretch = STRETCHES[wave.stretch];
@@ -393,19 +395,27 @@ function drawWaves(ctx, state, time) {
     if (wave.age < WAVE_WARNING) {
       const near = wave.age / WAVE_WARNING; // 0 just marked, 1 about to hit
       const blink = 0.5 + 0.5 * Math.sin(wave.age * 0.2 + wave.age * wave.age * 0.0042);
-      ctx.fillStyle = `rgba(${FOAM}, ${(0.07 + near * 0.16 + blink * 0.05).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${FOAM}, ${(0.07 + blink * 0.05).toFixed(3)})`;
       ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-      // foam building on the edge the wave comes over
-      const depth = 3 + near * 9 + Math.sin(time * 0.4) * 1.5;
-      ctx.fillStyle = `rgba(${FOAM}, ${(0.35 + near * 0.4).toFixed(3)})`;
-      if (stretch.upright) ctx.fillRect(x0, y0, depth, y1 - y0);
-      else ctx.fillRect(x0, y0, x1 - x0, depth);
-      ctx.fillStyle = `rgba(${FOAM}, ${(0.5 + near * 0.4).toFixed(3)})`;
+      // the clock: exactly as full as the warning is spent
+      const depth = near * span;
+      const long = stretch.upright ? y1 - y0 : x1 - x0;
+      const bar = (from, size) => {
+        if (stretch.upright) ctx.fillRect(x0 + from, y0, size, long);
+        else ctx.fillRect(x0, y0 + from, long, size);
+      };
+      ctx.fillStyle = `rgba(${FOAM}, 0.36)`;
+      bar(0, depth);
+      ctx.fillStyle = `rgba(${FOAM}, 0.95)`; // its front, sharp enough to read
+      bar(Math.max(0, depth - 2.5), Math.min(depth, 2.5));
+      // spray, behind the front so that it does not blur it
+      ctx.fillStyle = `rgba(${FOAM}, 0.8)`;
       for (let i = 0; i < 9; i++) {
-        const along = noise(i * 13 + wave.stretch) * (stretch.upright ? y1 - y0 : x1 - x0);
-        const reach = depth + noise(i * 17 + Math.floor(time / 5)) * 7;
-        if (stretch.upright) ctx.fillRect(x0 + reach, y0 + along, 2, 2);
-        else ctx.fillRect(x0 + along, y0 + reach, 2, 2);
+        const along = noise(i * 13 + wave.stretch) * long;
+        const back = depth - 5 - noise(i * 17 + Math.floor(time / 5)) * 9;
+        if (back < 0) continue;
+        if (stretch.upright) ctx.fillRect(x0 + back, y0 + along, 2, 2);
+        else ctx.fillRect(x0 + along, y0 + back, 2, 2);
       }
       ctx.restore();
       // the outline, on the edges of the stretch
@@ -426,10 +436,9 @@ function drawWaves(ctx, state, time) {
     const across = (wave.age - WAVE_WARNING) / WAVE_SWEEP; // 0 arriving, 1 gone
     const crest = across * (span + 34) - 6; // the crest runs on past the far edge
     const drain = 1 - across;
-    // the water behind the crest
-    ctx.fillStyle = `rgba(${FOAM}, ${(0.16 + drain * 0.34).toFixed(3)})`;
-    if (stretch.upright) ctx.fillRect(x0, y0, Math.max(0, crest), y1 - y0);
-    else ctx.fillRect(x0, y0, x1 - x0, Math.max(0, crest));
+    // the water, over all of it: a courier anywhere on the stretch is caught
+    ctx.fillStyle = `rgba(${FOAM}, ${(0.16 + drain * 0.44).toFixed(3)})`;
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
     // foam breaking up as it drains
     ctx.fillStyle = `rgba(${FOAM}, ${(0.3 + drain * 0.5).toFixed(3)})`;
     for (let i = 0; i < 26; i++) {
@@ -538,10 +547,13 @@ function drawParcel(ctx, cx, cy, size, amount) {
 // the swell carries it in a curve back to the tile it was picked up from.
 const PARCEL_THROW = 120; // how far past the pier the curve is pulled
 const PARCEL_LIFT = 14; // ticks it takes to come up onto the deck at the end
+const TRAIL_EVERY = 6; // ticks between the rings it leaves behind
+const TRAIL_LIFE = 48; // how long each ring lasts
 
-function driftingParcel(state, alpha) {
+// `ago` looks back along the way it came, in ticks.
+function driftingParcel(state, alpha, ago = 0) {
   const { x, y, upright, age, ticks } = state.adrift;
-  const now = age - 1 + alpha;
+  const now = age - 1 + alpha - ago;
   const t = clamp01(now / (ticks - PARCEL_LIFT));
   const go = 1 - (1 - t) ** 1.8; // thrown fast, arrives slowly
   const x0 = x + COURIER_SIZE / 2;
@@ -549,7 +561,10 @@ function driftingParcel(state, alpha) {
   const x2 = (state.parcel.col + 0.5) * TILE;
   const y2 = OFFSET_Y + (state.parcel.row + 0.5) * TILE;
   const x1 = x0 + (upright ? PARCEL_THROW : 0);
-  const y1 = y0 + (upright ? 0 : PARCEL_THROW);
+  // Below the quay there is only a strip of water before the picture ends, so
+  // there the backwash pulls the parcel up, between the piers.
+  const room = y0 + PARCEL_THROW < OFFSET_Y + ROWS * TILE;
+  const y1 = y0 + (upright ? 0 : room ? PARCEL_THROW : -PARCEL_THROW);
   const a = (1 - go) ** 2, b = 2 * go * (1 - go), c = go ** 2;
   return {
     x: a * x0 + b * x1 + c * x2,
@@ -559,7 +574,8 @@ function driftingParcel(state, alpha) {
   };
 }
 
-// Afloat it bobs, tilts and leaves rings on the water. The piers stand over
+// Afloat it bobs and tilts, and leaves a trail of rings that stay where they
+// were made and fade, so the way it went can be read at a glance. The piers stand over
 // the water, so it passes under them: drawn once before the deck, and once
 // after it, faint, as if seen between the planks. `overDeck` picks which.
 function drawAdrift(ctx, state, alpha, time, lamp, overDeck) {
@@ -573,20 +589,22 @@ function drawAdrift(ctx, state, alpha, time, lamp, overDeck) {
       for (const t of PIER_TILES) ctx.rect(t.x, t.y, TILE, TILE);
       ctx.clip();
     }
-    ctx.globalAlpha = Math.max(thrown, mix(0.4, 1, clamp01(p.lift * 2.5)));
+    ctx.globalAlpha = Math.max(thrown, mix(0.6, 1, clamp01(p.lift * 2.5)));
     drawFloating(ctx, p, time, amount);
     ctx.restore();
     return;
   }
-  if (p.lift > 0) return;
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 3; i++) {
-    const t = (time / 26 + i / 3) % 1;
-    ctx.strokeStyle = `rgba(${FOAM}, ${((1 - t) * 0.55).toFixed(3)})`;
+  ctx.lineWidth = 1.5;
+  for (let ago = p.now % TRAIL_EVERY; ago < TRAIL_LIFE && ago <= p.now; ago += TRAIL_EVERY) {
+    const ring = driftingParcel(state, alpha, ago);
+    if (ring.lift > 0) continue;
+    const t = ago / TRAIL_LIFE;
+    ctx.strokeStyle = `rgba(${FOAM}, ${((1 - t) * 0.6).toFixed(3)})`;
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 5, 9 + t * 15, 4 + t * 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(ring.x, ring.y + 5, 8 + t * 14, 3.5 + t * 6.5, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
+  if (p.lift > 0) return;
   drawFloating(ctx, p, time, amount);
 }
 
@@ -595,6 +613,12 @@ function drawFloating(ctx, p, time, amount) {
   ctx.save();
   ctx.translate(p.x, p.y + Math.sin(time * 0.22) * 2 * sway - Math.sin(p.lift * Math.PI) * 9);
   ctx.rotate(Math.sin(time * 0.15) * 0.28 * sway);
+  // a pale sheen of foam around it, so it is easy to follow in the dark
+  const sheen = ctx.createRadialGradient(0, 0, 6, 0, 0, 26);
+  sheen.addColorStop(0, `rgba(${FOAM}, ${(0.45 * sway).toFixed(3)})`);
+  sheen.addColorStop(1, `rgba(${FOAM}, 0)`);
+  ctx.fillStyle = sheen;
+  ctx.fillRect(-26, -26, 52, 52);
   drawParcel(ctx, 0, 0, 16, amount);
   ctx.restore();
 }
@@ -608,6 +632,10 @@ function drawDropoff(ctx, tile, time, lamp) {
   const breathe = 1 + Math.sin(time / 9) * 0.8;
   const inset = 4 - breathe;
   const size = TILE - inset * 2;
+  // a dark edge under the chalk, so it still shows when a wave's pale water covers the tile
+  ctx.strokeStyle = 'rgba(10, 17, 29, 0.6)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(x + inset, y + inset, size, size);
   ctx.strokeStyle = lit(amount, 0.95);
   ctx.lineWidth = 1;
   ctx.setLineDash([3, 3]);
@@ -635,6 +663,37 @@ function drawDelivery(ctx, state) {
   ctx.strokeStyle = lit(1, 1 - t);
   ctx.lineWidth = 2;
   ctx.strokeRect(d.col * TILE + 4 - grow, OFFSET_Y + d.row * TILE + 4 - grow, TILE - 8 + grow * 2, TILE - 8 + grow * 2);
+}
+
+// A short word in lantern light, outlined so it reads over anything.
+function drawWord(ctx, word, x, y, size, alpha) {
+  ctx.globalAlpha = alpha;
+  ctx.font = `700 ${Math.round(size)}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = DARK;
+  ctx.strokeText(word, x, y);
+  ctx.fillStyle = lit(1);
+  ctx.fillText(word, x, y);
+  ctx.globalAlpha = 1;
+}
+
+// "x2" over the courier's head while the parcel it carries is worth two. It
+// jumps out as the courier steps off the marked planks, then settles. When
+// that parcel is delivered, "+2" rises from the drop-off.
+function drawWorth(ctx, state, x, y, time) {
+  const d = state.delivered;
+  if (d && d.worth > 1 && time - d.tick < 50) {
+    const t = clamp01((time - d.tick) / 50);
+    drawWord(ctx, '+2', d.col * TILE + TILE / 2, OFFSET_Y + Math.max(d.row, 1) * TILE + 4 - t * 12, 20, 1 - t * t);
+  }
+  if (!state.carrying || state.worth < 2) return;
+  const age = state.braved ? time - state.braved.tick : 99;
+  const pop = clamp01(1 - age / 18);
+  const top = y < 24 ? y + COURIER_SIZE + 14 : y - 5 - pop * 4; // below the courier when there is no room above
+  drawWord(ctx, '\u00d72', x + COURIER_SIZE / 2, top, 13 + pop * 11, 1);
 }
 
 // The courier: still a box, in an oilskin, standing in its own light.
@@ -738,11 +797,15 @@ export function render(ctx, state, frame) {
   } else if (state.parcel) {
     const px = state.parcel.col * TILE + TILE / 2;
     const py = OFFSET_Y + state.parcel.row * TILE + TILE / 2;
+    // the same dark edge as the drop-off, against pale water
+    ctx.fillStyle = 'rgba(10, 17, 29, 0.6)';
+    ctx.fillRect(px - 11, py - 11, 22, 22);
     drawParcel(ctx, px, py, 16, lightAt(lamp, px, py));
   }
   drawCourier(ctx, state, x, y, lamp, time);
   drawBeam(ctx, time);
   drawRain(ctx, frame, clock, lamp, rough);
   drawVignette(ctx, frame);
+  drawWorth(ctx, state, x, y, time);
   drawHud(ctx, state, frame);
 }

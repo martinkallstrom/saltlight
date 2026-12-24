@@ -7,7 +7,8 @@
 // deliver. One point per delivery. Water cannot be walked on. Now and then a
 // wave sweeps a stretch of pier: it is announced a moment before, and a
 // courier caught by it is washed off the stretch and drops the parcel, which
-// drifts back to where it was picked up. A session lasts 45 seconds: it starts
+// drifts back to where it was picked up. A parcel carried right through a marked
+// stretch before the wave lands is worth two. A session lasts 45 seconds: it starts
 // almost calm, and for the last fifteen seconds a storm is on.
 
 export const meta = {
@@ -65,6 +66,9 @@ const WAVE_GRACE = 6; // the courier is caught only when this deep into a swept 
 export const WASH_TICKS = 36; // how long being washed away takes
 const DRIFT_BASE = 30; // a lost parcel drifts back in this many ticks...
 const DRIFT_PER_TILE = 5; // ...plus this many for every tile the courier has to walk back to it
+
+// Nerve. Carrying the parcel through a marked stretch pays double.
+const NERVE_CROSSING = 3; // tiles between where the courier stepped on and where it stepped off
 
 // '.' pier, '~' water, '#' a crate standing on a pier.
 // Three finger piers and a narrow jetty reach out from the quay along the
@@ -190,6 +194,38 @@ function shareTile(a, b) {
 // Two stretches clash when a courier washed off one could land in the other.
 function clash(a, b) {
   return shareTile(a.tiles, b.tiles) || shareTile(a.exits, b.tiles) || shareTile(a.tiles, b.exits);
+}
+
+// How many separate pieces the harbour falls into with these stretches closed.
+function piecesWithout(stretches) {
+  const closed = new Set();
+  for (const stretch of stretches) for (const t of stretch.tiles) closed.add(t.row * COLS + t.col);
+  let pieces = 0;
+  for (const start of FREE_TILES) {
+    if (closed.has(start.row * COLS + start.col)) continue;
+    pieces++;
+    const queue = [start];
+    closed.add(start.row * COLS + start.col);
+    for (let head = 0; head < queue.length; head++) {
+      const { col, row } = queue[head];
+      for (const [dc, dr] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const key = (row + dr) * COLS + col + dc;
+        if (solid(col + dc, row + dr) || closed.has(key)) continue;
+        closed.add(key);
+        queue.push({ col: col + dc, row: row + dr });
+      }
+    }
+  }
+  return pieces;
+}
+
+// Do these stretches together close a way round that each of them alone would
+// leave open? (One on the quay and one on the gangway above it do.) If they
+// do, the harbour falls into more pieces than they account for one by one.
+function closesTheWayRound(stretches) {
+  let alone = 0;
+  for (const stretch of stretches) alone += piecesWithout([stretch]) - 1;
+  return piecesWithout(stretches) - 1 > alone;
 }
 
 // --- random numbers: an integer generator whose whole state is state.rng ---
@@ -337,9 +373,12 @@ function startWave(s) {
   const here = courierTile(s);
   const goal = s.carrying ? s.drop : s.parcel;
   const aimed = roll(s, WAVE_AIMED_OF) < WAVE_AIMED;
+  const marked = s.waves.map((w) => STRETCHES[w.stretch]);
   const clear = [];
   for (let i = 0; i < STRETCHES.length; i++) {
-    if (!s.waves.some((w) => clash(STRETCHES[w.stretch], STRETCHES[i]))) clear.push(i);
+    if (marked.some((stretch) => clash(stretch, STRETCHES[i]))) continue;
+    if (marked.length > 0 && closesTheWayRound([...marked, STRETCHES[i]])) continue; // there is always a second way round
+    clear.push(i);
   }
   let choices = clear.filter((i) => stretchDistance(STRETCHES[i], here) <= WAVE_NEAR);
   if (aimed) {
@@ -368,6 +407,8 @@ function washAway(s, stretch) {
     if (farther > 0 || (farther === 0 && distance(exit, here) < distance(out, here))) out = exit;
   }
   s.wash = { fromX: s.x, fromY: s.y, toX: out.col * TILE + PAD, toY: out.row * TILE + PAD, age: 0 };
+  s.crossing = null;
+  s.worth = 1; // the nerve is gone with the parcel
   if (s.carrying) {
     s.carrying = false;
     s.parcel = s.home; // back where it was picked up; the drop-off stays where it is
@@ -398,6 +439,27 @@ function stepWaves(s) {
       return;
     }
   }
+}
+
+// Carry the parcel in at one end of a marked stretch and out at another before
+// the wave lands, and it is worth two. Stepping on and back off pays nothing.
+function stepNerve(s) {
+  if (!s.carrying || s.wash) {
+    s.crossing = null;
+    return;
+  }
+  const wave = s.waves.find((w) => w.age < WAVE_WARNING
+    && STRETCHES[w.stretch].tiles.some((tile) => touches(s, tile, WAVE_GRACE)));
+  const here = courierTile(s);
+  if (wave) {
+    if (!s.crossing || s.crossing.stretch !== wave.stretch) s.crossing = { stretch: wave.stretch, from: here };
+    return;
+  }
+  if (s.crossing && distance(s.crossing.from, here) >= NERVE_CROSSING && s.worth === 1) {
+    s.worth = 2;
+    s.braved = { col: here.col, row: here.row, tick: s.tick };
+  }
+  s.crossing = null;
 }
 
 // While washed away the courier slides to its landing place and cannot steer.
@@ -432,6 +494,9 @@ export function init(seed) {
     home: null, // the tile the carried parcel was picked up from
     waves: [], // { stretch, age }: an index into STRETCHES and ticks since the warning began
     nextWave: WAVE_FIRST * WAVE_PACE_CALM, // until the next warning, in hundredths of a tick at normal pace
+    crossing: null, // { stretch, from } while the parcel is being carried over a marked stretch
+    worth: 1, // what the parcel pays when it is delivered
+    braved: null, // where and when a parcel last became worth two, for the renderer
     wash: null, // { fromX, fromY, toX, toY, age } while the courier is being washed away
     adrift: null, // { x, y, upright, age, ticks } while a lost parcel floats back to `parcel`
   };
@@ -460,8 +525,9 @@ export function step(state, input) {
       s.parcel = null;
     } else if (s.carrying && touches(s, s.drop)) {
       s.carrying = false;
-      s.score += 1;
-      s.delivered = { col: s.drop.col, row: s.drop.row, tick: s.tick };
+      s.score += s.worth;
+      s.delivered = { col: s.drop.col, row: s.drop.row, tick: s.tick, worth: s.worth };
+      s.worth = 1;
       s.drop = null;
       s.home = null;
       s.parcel = pickTile(s, courierTile(s), PARCEL_MIN_DISTANCE);
@@ -469,6 +535,7 @@ export function step(state, input) {
   }
 
   stepWaves(s);
+  stepNerve(s);
 
   s.tick += 1;
   return s;
@@ -503,6 +570,7 @@ export function observe(state) {
       col: tile.col,
       row: tile.row,
       carrying: state.carrying,
+      worth: state.worth, // what the parcel pays: 2 once it has been carried through a marked stretch
       washed: state.wash !== null, // being washed away: input is ignored until it lands
     },
     parcel: state.parcel, // { col, row } or null while carried
