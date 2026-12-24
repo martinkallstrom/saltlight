@@ -729,6 +729,9 @@ export function render(ctx, state, frame) {
   } else if (state.parcel) {
     const px = state.parcel.col * TILE + TILE / 2;
     const py = OFFSET_Y + state.parcel.row * TILE + TILE / 2;
+    // the same dark edge as the drop-off, against pale water
+    ctx.fillStyle = 'rgba(10, 17, 29, 0.6)';
+    ctx.fillRect(px - 11, py - 11, 22, 22);
     drawParcel(ctx, px, py, 16, lightAt(lamp, px, py));
   }
   drawCourier(ctx, state, x, y, lamp, time);
