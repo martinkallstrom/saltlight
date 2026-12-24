@@ -318,10 +318,12 @@ function drawDeck(ctx, lamp, time) {
 // runs up and down, top to bottom over one that runs across.
 //
 // The warning has to be readable from anywhere, in the dark, at a glance:
-// the stretch is outlined and blinks faster as the wave nears, a wash of
-// pale water spreads over it, and foam builds along the edge the wave will
-// come over. Then the wave itself: a bright crest that runs across the deck
-// and out the other side, leaving foam that drains away.
+// the stretch is outlined and blinks faster as the wave nears. And it is a
+// clock: pale water fills the stretch from the edge the wave will come over,
+// at an even pace, and the wave lands the moment it is full. Half full means
+// half the time is left. Then the wave itself: the whole stretch is under
+// water, because all of it is dangerous, and a bright crest runs across and
+// out the other side while the water drains.
 function drawWaves(ctx, state, time) {
   for (const wave of state.waves) {
     const stretch = STRETCHES[wave.stretch];
@@ -343,19 +345,27 @@ function drawWaves(ctx, state, time) {
     if (wave.age < WAVE_WARNING) {
       const near = wave.age / WAVE_WARNING; // 0 just marked, 1 about to hit
       const blink = 0.5 + 0.5 * Math.sin(wave.age * 0.2 + wave.age * wave.age * 0.0042);
-      ctx.fillStyle = `rgba(${FOAM}, ${(0.07 + near * 0.16 + blink * 0.05).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${FOAM}, ${(0.07 + blink * 0.05).toFixed(3)})`;
       ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-      // foam building on the edge the wave comes over
-      const depth = 3 + near * 9 + Math.sin(time * 0.4) * 1.5;
-      ctx.fillStyle = `rgba(${FOAM}, ${(0.35 + near * 0.4).toFixed(3)})`;
-      if (stretch.upright) ctx.fillRect(x0, y0, depth, y1 - y0);
-      else ctx.fillRect(x0, y0, x1 - x0, depth);
-      ctx.fillStyle = `rgba(${FOAM}, ${(0.5 + near * 0.4).toFixed(3)})`;
+      // the clock: exactly as full as the warning is spent
+      const depth = near * span;
+      const long = stretch.upright ? y1 - y0 : x1 - x0;
+      const bar = (from, size) => {
+        if (stretch.upright) ctx.fillRect(x0 + from, y0, size, long);
+        else ctx.fillRect(x0, y0 + from, long, size);
+      };
+      ctx.fillStyle = `rgba(${FOAM}, 0.36)`;
+      bar(0, depth);
+      ctx.fillStyle = `rgba(${FOAM}, 0.95)`; // its front, sharp enough to read
+      bar(Math.max(0, depth - 2.5), Math.min(depth, 2.5));
+      // spray, behind the front so that it does not blur it
+      ctx.fillStyle = `rgba(${FOAM}, 0.8)`;
       for (let i = 0; i < 9; i++) {
-        const along = noise(i * 13 + wave.stretch) * (stretch.upright ? y1 - y0 : x1 - x0);
-        const reach = depth + noise(i * 17 + Math.floor(time / 5)) * 7;
-        if (stretch.upright) ctx.fillRect(x0 + reach, y0 + along, 2, 2);
-        else ctx.fillRect(x0 + along, y0 + reach, 2, 2);
+        const along = noise(i * 13 + wave.stretch) * long;
+        const back = depth - 5 - noise(i * 17 + Math.floor(time / 5)) * 9;
+        if (back < 0) continue;
+        if (stretch.upright) ctx.fillRect(x0 + back, y0 + along, 2, 2);
+        else ctx.fillRect(x0 + along, y0 + back, 2, 2);
       }
       ctx.restore();
       // the outline, on the edges of the stretch
@@ -376,10 +386,9 @@ function drawWaves(ctx, state, time) {
     const across = (wave.age - WAVE_WARNING) / WAVE_SWEEP; // 0 arriving, 1 gone
     const crest = across * (span + 34) - 6; // the crest runs on past the far edge
     const drain = 1 - across;
-    // the water behind the crest
-    ctx.fillStyle = `rgba(${FOAM}, ${(0.16 + drain * 0.34).toFixed(3)})`;
-    if (stretch.upright) ctx.fillRect(x0, y0, Math.max(0, crest), y1 - y0);
-    else ctx.fillRect(x0, y0, x1 - x0, Math.max(0, crest));
+    // the water, over all of it: a courier anywhere on the stretch is caught
+    ctx.fillStyle = `rgba(${FOAM}, ${(0.16 + drain * 0.44).toFixed(3)})`;
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
     // foam breaking up as it drains
     ctx.fillStyle = `rgba(${FOAM}, ${(0.3 + drain * 0.5).toFixed(3)})`;
     for (let i = 0; i < 26; i++) {
@@ -557,6 +566,10 @@ function drawDropoff(ctx, tile, time, lamp) {
   const breathe = 1 + Math.sin(time / 9) * 0.8;
   const inset = 4 - breathe;
   const size = TILE - inset * 2;
+  // a dark edge under the chalk, so it still shows when a wave's pale water covers the tile
+  ctx.strokeStyle = 'rgba(10, 17, 29, 0.6)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(x + inset, y + inset, size, size);
   ctx.strokeStyle = lit(amount, 0.95);
   ctx.lineWidth = 1;
   ctx.setLineDash([3, 3]);
