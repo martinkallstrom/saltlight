@@ -17,6 +17,7 @@ A harbour at night, in the rain. Deep blues, and one warm light.
 - One typeface, `system-ui`. Score top left, time left top right, pale on the dark.
 - The view is 640 by 360 units (16:9): 20 by 11 tiles of 32 units. The page scales it to fill the frame and letterboxes the rest in near-black navy.
 - Rain, light and scenery move with the simulation's clock, so a paused game holds still. Overlays (start, end, replay label) are plain HTML over the canvas, quiet, and respect `prefers-reduced-motion`. No sound yet.
+- The start screen says what to do in two small pictures with one short line each: a parcel goes to the square, marked planks mean a wave. The pictures copy the game's own shapes, so the player knows them again. If the look of the parcel, the drop-off or the warning changes, change them here too.
 
 ## Game design
 
