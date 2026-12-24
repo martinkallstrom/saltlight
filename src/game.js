@@ -7,7 +7,8 @@
 // deliver. One point per delivery. Water cannot be walked on. Now and then a
 // wave sweeps a stretch of pier: it is announced a moment before, and a
 // courier caught by it is washed off the stretch and drops the parcel, which
-// drifts back to where it was picked up. A session lasts 45 seconds.
+// drifts back to where it was picked up. A session lasts 45 seconds: it starts
+// almost calm, and for the last fifteen seconds a storm is on.
 
 export const meta = {
   name: 'saltlight',
@@ -33,12 +34,27 @@ const REACH = 8; // a tile counts as touched when the courier overlaps it this d
 const PARCEL_MIN_DISTANCE = 4; // tiles, from the courier
 const DROP_MIN_DISTANCE = 6; // tiles, from where the parcel was
 
+// The storm. 0 is calm, 100 is the full storm. It only depends on the tick,
+// so it is worked out when needed and never stored.
+const STORM_RISES = 600; // calm for the first ten seconds, then the sea starts to rise
+const STORM_BREAKS = 1800; // the storm breaks with fifteen seconds left
+const STORM_SWELL = 40; // how far the sea has risen by then
+const STORM_GUST = 120; // the storm goes from there to full strength in this long
+
+export function storm(tick) {
+  if (tick <= STORM_RISES) return 0;
+  if (tick <= STORM_BREAKS) return divide((tick - STORM_RISES) * STORM_SWELL, STORM_BREAKS - STORM_RISES);
+  return Math.min(100, STORM_SWELL + divide((tick - STORM_BREAKS) * (100 - STORM_SWELL), STORM_GUST));
+}
+
 // Waves. All times are in ticks.
 export const WAVE_WARNING = 72; // a stretch is marked this long before the wave hits (1.2 s)
 export const WAVE_SWEEP = 36; // how long the wave is on the deck
 const WAVE_FIRST = 180; // no wave in the first three seconds
 const WAVE_GAP = 100; // from one warning to the next: this, plus up to...
-const WAVE_GAP_SPREAD = 90; // ...this much more, decided by the seed
+const WAVE_GAP_SPREAD = 90; // ...this much more, decided by the seed...
+const WAVE_PACE_CALM = 60; // ...counted down at this many hundredths a tick in a calm sea
+const WAVE_PACE_STORM = 200; // and this many in the full storm. The warning is never shortened.
 const WAVE_NEAR = 7; // waves break within this many tiles of the courier...
 const WAVE_AIMED = 2; // ...and this many in every...
 const WAVE_AIMED_OF = 3; // ...this many break on the courier's way to its target
@@ -366,10 +382,11 @@ function stepWaves(s) {
   for (const wave of s.waves) wave.age += 1;
   s.waves = s.waves.filter((wave) => wave.age < WAVE_WARNING + WAVE_SWEEP);
 
-  s.nextWave -= 1;
+  // The rougher the sea, the sooner the next wave.
+  s.nextWave -= WAVE_PACE_CALM + divide((WAVE_PACE_STORM - WAVE_PACE_CALM) * storm(s.tick), 100);
   if (s.nextWave <= 0) {
     startWave(s);
-    s.nextWave = WAVE_GAP + roll(s, WAVE_GAP_SPREAD);
+    s.nextWave = (WAVE_GAP + roll(s, WAVE_GAP_SPREAD)) * 100;
   }
 
   if (s.wash) return;
@@ -414,7 +431,7 @@ export function init(seed) {
     delivered: null, // the last delivery { col, row, tick }, for the renderer
     home: null, // the tile the carried parcel was picked up from
     waves: [], // { stretch, age }: an index into STRETCHES and ticks since the warning began
-    nextWave: WAVE_FIRST, // ticks until the next warning
+    nextWave: WAVE_FIRST * WAVE_PACE_CALM, // until the next warning, in hundredths of a tick at normal pace
     wash: null, // { fromX, fromY, toX, toY, age } while the courier is being washed away
     adrift: null, // { x, y, upright, age, ticks } while a lost parcel floats back to `parcel`
   };
@@ -473,6 +490,7 @@ export function observe(state) {
     ticksLeft: SESSION_TICKS - state.tick,
     over: isOver(state),
     score: state.score,
+    storm: storm(state.tick), // 0 calm to 100 full storm: how rough the sea is, so how often waves come
     tile: TILE,
     cols: COLS,
     rows: ROWS,
