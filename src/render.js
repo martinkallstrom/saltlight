@@ -513,6 +513,71 @@ function drawParcel(ctx, cx, cy, size, amount) {
   ctx.stroke();
 }
 
+// Where a parcel lost to a wave is now. The wave throws it off the pier, and
+// the swell carries it in a curve back to the tile it was picked up from.
+const PARCEL_THROW = 120; // how far past the pier the curve is pulled
+const PARCEL_LIFT = 14; // ticks it takes to come up onto the deck at the end
+
+function driftingParcel(state, alpha) {
+  const { x, y, upright, age, ticks } = state.adrift;
+  const now = age - 1 + alpha;
+  const t = clamp01(now / (ticks - PARCEL_LIFT));
+  const go = 1 - (1 - t) ** 1.8; // thrown fast, arrives slowly
+  const x0 = x + COURIER_SIZE / 2;
+  const y0 = OFFSET_Y + y + COURIER_SIZE / 2;
+  const x2 = (state.parcel.col + 0.5) * TILE;
+  const y2 = OFFSET_Y + (state.parcel.row + 0.5) * TILE;
+  const x1 = x0 + (upright ? PARCEL_THROW : 0);
+  const y1 = y0 + (upright ? 0 : PARCEL_THROW);
+  const a = (1 - go) ** 2, b = 2 * go * (1 - go), c = go ** 2;
+  return {
+    x: a * x0 + b * x1 + c * x2,
+    y: a * y0 + b * y1 + c * y2,
+    now,
+    lift: clamp01((now - (ticks - PARCEL_LIFT)) / PARCEL_LIFT), // 0 afloat, 1 on the deck
+  };
+}
+
+// Afloat it bobs, tilts and leaves rings on the water. The piers stand over
+// the water, so it passes under them: drawn once before the deck, and once
+// after it, faint, as if seen between the planks. `overDeck` picks which.
+function drawAdrift(ctx, state, alpha, time, lamp, overDeck) {
+  const p = driftingParcel(state, alpha);
+  const amount = lightAt(lamp, p.x, p.y);
+  if (overDeck) {
+    const thrown = clamp01(1 - (p.now - 4) / 8); // still on top of the deck, in the wave
+    ctx.save();
+    if (p.lift === 0) {
+      ctx.beginPath();
+      for (const t of PIER_TILES) ctx.rect(t.x, t.y, TILE, TILE);
+      ctx.clip();
+    }
+    ctx.globalAlpha = Math.max(thrown, mix(0.4, 1, clamp01(p.lift * 2.5)));
+    drawFloating(ctx, p, time, amount);
+    ctx.restore();
+    return;
+  }
+  if (p.lift > 0) return;
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 3; i++) {
+    const t = (time / 26 + i / 3) % 1;
+    ctx.strokeStyle = `rgba(${FOAM}, ${((1 - t) * 0.55).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + 5, 9 + t * 15, 4 + t * 7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  drawFloating(ctx, p, time, amount);
+}
+
+function drawFloating(ctx, p, time, amount) {
+  const sway = 1 - p.lift; // it settles as it comes up onto the deck
+  ctx.save();
+  ctx.translate(p.x, p.y + Math.sin(time * 0.22) * 2 * sway - Math.sin(p.lift * Math.PI) * 9);
+  ctx.rotate(Math.sin(time * 0.15) * 0.28 * sway);
+  drawParcel(ctx, 0, 0, 16, amount);
+  ctx.restore();
+}
+
 // The drop-off: an empty dashed square with heavy corners, chalked on the deck.
 // Hollow where the parcel is solid, so the two are told apart by shape.
 function drawDropoff(ctx, tile, time, lamp) {
@@ -639,13 +704,16 @@ export function render(ctx, state, frame) {
 
   drawWater(ctx, frame, clock, lamp, rough);
   drawLighthouse(ctx, time);
+  if (state.adrift) drawAdrift(ctx, state, frame.alpha, time, lamp, false);
   drawDeckFronts(ctx);
   drawDeck(ctx, lamp, time);
   drawSplashes(ctx, clock, lamp, rough);
   drawWaves(ctx, state, time);
   if (state.drop) drawDropoff(ctx, state.drop, time, lamp);
   drawDelivery(ctx, state);
-  if (state.parcel) {
+  if (state.adrift) {
+    drawAdrift(ctx, state, frame.alpha, time, lamp, true);
+  } else if (state.parcel) {
     const px = state.parcel.col * TILE + TILE / 2;
     const py = OFFSET_Y + state.parcel.row * TILE + TILE / 2;
     drawParcel(ctx, px, py, 16, lightAt(lamp, px, py));

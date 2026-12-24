@@ -7,7 +7,7 @@
 // deliver. One point per delivery. Water cannot be walked on. Now and then a
 // wave sweeps a stretch of pier: it is announced a moment before, and a
 // courier caught by it is washed off the stretch and drops the parcel, which
-// goes back to where it was picked up. A session lasts 45 seconds: it starts
+// drifts back to where it was picked up. A session lasts 45 seconds: it starts
 // almost calm, and for the last fifteen seconds a storm is on.
 
 export const meta = {
@@ -63,6 +63,8 @@ const WAVE_WIDTH = 2; // a wave only crosses piers up to this wide
 const WAVE_LENGTH = 3; // and covers up to this many tiles along them
 const WAVE_GRACE = 6; // the courier is caught only when this deep into a swept tile
 export const WASH_TICKS = 36; // how long being washed away takes
+const DRIFT_BASE = 30; // a lost parcel drifts back in this many ticks...
+const DRIFT_PER_TILE = 5; // ...plus this many for every tile the courier has to walk back to it
 
 // '.' pier, '~' water, '#' a crate standing on a pier.
 // Three finger piers and a narrow jetty reach out from the quay along the
@@ -369,6 +371,10 @@ function washAway(s, stretch) {
   if (s.carrying) {
     s.carrying = false;
     s.parcel = s.home; // back where it was picked up; the drop-off stays where it is
+    // It floats there, always a little faster than the courier can walk, so
+    // watching it never costs time.
+    const walk = walkDistances(out)[s.home.row * COLS + s.home.col];
+    s.adrift = { x: s.x, y: s.y, upright: stretch.upright, age: 0, ticks: DRIFT_BASE + DRIFT_PER_TILE * walk };
   }
 }
 
@@ -403,6 +409,12 @@ function stepWash(s) {
   if (w.age >= WASH_TICKS) s.wash = null;
 }
 
+function stepDrift(s) {
+  if (!s.adrift) return;
+  s.adrift.age += 1;
+  if (s.adrift.age >= s.adrift.ticks) s.adrift = null;
+}
+
 // --- the game module ---
 
 export function init(seed) {
@@ -421,6 +433,7 @@ export function init(seed) {
     waves: [], // { stretch, age }: an index into STRETCHES and ticks since the warning began
     nextWave: WAVE_FIRST * WAVE_PACE_CALM, // until the next warning, in hundredths of a tick at normal pace
     wash: null, // { fromX, fromY, toX, toY, age } while the courier is being washed away
+    adrift: null, // { x, y, upright, age, ticks } while a lost parcel floats back to `parcel`
   };
   s.parcel = pickTile(s, START, PARCEL_MIN_DISTANCE);
   return s;
@@ -435,11 +448,12 @@ export function step(state, input) {
   // share a fingerprint, and a replay with one input changed is caught.
   s.trail = Math.imul(s.trail ^ (input & 31), 0x01000193) >>> 0;
 
+  stepDrift(s);
   if (s.wash) {
     stepWash(s);
   } else {
     move(s, input);
-    if (!s.carrying && touches(s, s.parcel)) {
+    if (!s.carrying && !s.adrift && touches(s, s.parcel)) {
       s.carrying = true;
       s.home = s.parcel;
       if (!s.drop) s.drop = pickTile(s, s.parcel, DROP_MIN_DISTANCE); // a dropped parcel keeps its drop-off
@@ -492,6 +506,7 @@ export function observe(state) {
       washed: state.wash !== null, // being washed away: input is ignored until it lands
     },
     parcel: state.parcel, // { col, row } or null while carried
+    parcelLandsIn: state.adrift ? state.adrift.ticks - state.adrift.age : 0, // ticks until a parcel lost to a wave has floated back to that tile
     dropoff: state.drop, // { col, row } or null until a parcel is first picked up
     target: state.carrying ? state.drop : state.parcel, // where to walk next
     // Stretches of pier a wave is about to sweep or is sweeping. A courier on
