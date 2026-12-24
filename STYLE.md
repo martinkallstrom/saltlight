@@ -1,13 +1,14 @@
 # Style bible
 
-This is Saltlight as it starts: an unfinished prototype that its community grows into a game. Read this page before you change anything, and keep it true when your change makes it false.
+Saltlight is a harbour game growing out of grey boxes: a courier delivering parcels along wooden piers. Read this page before you change anything, and keep it true when your change makes it false.
 
 ## Art direction
 
-Grey boxes, on purpose. Nothing here is final art, and it should not pretend to be.
+Still mostly grey boxes, with the first two flat colours: water and wood. Nothing here is final art, and it should not pretend to be.
 
-- The ground is a light cool grey with a faint grid. Obstacles are darker grey blocks with a lighter top face and a darker front face, so they read as boxes seen slightly from above. The courier is a mid-grey box.
-- No colour at all. The only near-black is the text.
+- Water is one flat muted blue. Piers are one flat wood tone with plank seams that lie across the way the pier runs, a darker front edge and a soft shadow on the water, so they read as raised decks.
+- Crates are grey blocks with a lighter top face and a darker front face. The courier is a mid-grey box.
+- No other colour. The only near-black is the text.
 - Things are told apart by shape and outline, never by colour. The parcel is a small solid box tied with string. The drop-off is a hollow dashed square with heavy corners.
 - One typeface, `system-ui`. Score top left, time left top right, drawn on the canvas.
 - The view is 640 by 360 units (16:9): 20 by 11 tiles of 32 units. The page scales it to fill the frame and letterboxes the rest.
@@ -18,10 +19,12 @@ Grey boxes, on purpose. Nothing here is final art, and it should not pretend to 
 
 One mechanic: carry a parcel from where it appears to where it is wanted.
 
-- You are a courier. A parcel appears on a free tile; walk over it to pick it up. A drop-off then appears on another free tile; walk onto it to deliver. One point per delivery, and the next parcel appears.
+- You are a courier in a harbour. A parcel appears on a pier; walk over it to pick it up. A drop-off then appears on another pier tile; walk onto it to deliver. One point per delivery, and the next parcel appears.
+- The harbour is a quay along the bottom, three finger piers and a narrow jetty reaching out from it, and two gangways joining them. Water cannot be walked on: it stops you like a wall. There is always a second way round, and choosing the shorter one is the game for now.
+- Parcels and drop-offs only appear on pier tiles that can be reached.
 - A session lasts 45 seconds. The score is the number of deliveries.
 - Movement is immediate: full speed the moment a key is down, a dead stop when it is released. Diagonals are slightly slower on each axis so they are not faster overall. Walking into the corner of a block slips you around it.
-- A few static blocks to steer around. The action button does nothing yet.
+- A few crates stand on the piers to steer around. The action button does nothing yet.
 - Where parcels and drop-offs appear is decided by the seed, so the same seed is the same session for everyone.
 
 What is missing is the point. Anything that makes the 45 seconds more interesting is welcome, and so is cutting what does not work.

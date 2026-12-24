@@ -2,9 +2,10 @@
 // The same seed and the same inputs always give the same states, so a session
 // can be stored as its inputs and run again anywhere.
 //
-// A courier walks a small yard. A parcel appears; walk over it to pick it up.
-// A drop-off appears; walk onto it to deliver. One point per delivery.
-// A session lasts 45 seconds.
+// A courier works a harbour of wooden piers over water. A parcel appears on a
+// pier; walk over it to pick it up. A drop-off appears; walk onto it to
+// deliver. One point per delivery. Water cannot be walked on. A session lasts
+// 45 seconds.
 
 export const meta = {
   name: 'saltlight',
@@ -17,43 +18,64 @@ export const meta = {
 export const TILE = 32; // world units per tile; one unit is one pixel of the 640x360 view
 export const COLS = 20;
 export const ROWS = 11;
-export const SESSION_TICKS = 2700; // 45 seconds
+
+// The courier's box and how it moves. Distances are in world units.
 export const COURIER_SIZE = 24;
 const SPEED = 4; // units per tick along one axis
 const DIAGONAL_SPEED = 3; // units per tick on each axis when moving diagonally
 const CORNER_ASSIST = 10; // how far a blocked courier is nudged around a corner
+
+// The session and its deliveries.
+export const SESSION_TICKS = 2700; // 45 seconds
 const REACH = 8; // a tile counts as touched when the courier overlaps it this deep
 const PARCEL_MIN_DISTANCE = 4; // tiles, from the courier
 const DROP_MIN_DISTANCE = 6; // tiles, from where the parcel was
 
-// '.' floor, '#' obstacle
+// '.' pier, '~' water, '#' a crate standing on a pier.
+// Three finger piers and a narrow jetty reach out from the quay along the
+// bottom. Two gangways join them, so there is always a second way round.
 export const MAP = [
-  '....................',
-  '....................',
-  '...##.........#.....',
-  '...#..........#.....',
-  '........##..........',
-  '....................',
-  '..........##........',
-  '.....#..........#...',
-  '.....#.........##...',
-  '....................',
-  '....................',
+  '~~~~~~~~~~~~~~~~~~~~',
+  '~~..~~~~~..~~~~~~~~~',
+  '~~..~~~~~..~~~~..~~~',
+  '~~.........~~~~..~~~',
+  '~~..~~~~~..~~~~..~~~',
+  '~~#.~~~~~..........~',
+  '~~..~~~~~.#~~~~.#~.~',
+  '~~..~~~~~..~~~~..~.~',
+  '~............#......',
+  '~....#..............',
+  '~~~~~~~~~~~~~~~~~~~~',
 ];
-const START = { col: 9, row: 5 };
+const START = { col: 10, row: 8 };
 
 const UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8;
 const PAD = (TILE - COURIER_SIZE) / 2;
 
+// Only open pier can be walked on: not water, not crates, not off the map.
 export function solid(col, row) {
-  return col < 0 || row < 0 || col >= COLS || row >= ROWS || MAP[row][col] === '#';
+  return col < 0 || row < 0 || col >= COLS || row >= ROWS || MAP[row][col] !== '.';
 }
 
-const FREE_TILES = [];
-for (let row = 0; row < ROWS; row++) {
-  for (let col = 0; col < COLS; col++) {
-    if (!solid(col, row)) FREE_TILES.push({ col, row });
+// The pier tiles the courier can actually walk to from the start, in reading
+// order. Parcels and drop-offs only ever appear on these.
+const FREE_TILES = reachableTiles();
+
+function reachableTiles() {
+  const seen = new Set([START.row * COLS + START.col]);
+  const queue = [START];
+  for (let head = 0; head < queue.length; head++) {
+    const { col, row } = queue[head];
+    for (const [dc, dr] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const key = (row + dr) * COLS + col + dc;
+      if (solid(col + dc, row + dr) || seen.has(key)) continue;
+      seen.add(key);
+      queue.push({ col: col + dc, row: row + dr });
+    }
   }
+  return queue
+    .map((t) => ({ col: t.col, row: t.row }))
+    .sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
 // --- random numbers: an integer generator whose whole state is state.rng ---
@@ -83,7 +105,7 @@ function distance(a, b) {
   return Math.abs(a.col - b.col) + Math.abs(a.row - b.row);
 }
 
-// A seeded random free tile at least `min` tiles away from `from`.
+// A seeded random reachable pier tile at least `min` tiles away from `from`.
 function pickTile(s, from, min) {
   let choices = FREE_TILES.filter((t) => distance(t, from) >= min);
   if (choices.length === 0) choices = FREE_TILES.filter((t) => distance(t, from) > 0);
@@ -227,7 +249,7 @@ export function observe(state) {
     tile: TILE,
     cols: COLS,
     rows: ROWS,
-    map: MAP, // one string per row: '.' floor, '#' obstacle
+    map: MAP, // one string per row: '.' pier (walkable), '~' water, '#' crate
     courier: {
       x: state.x,
       y: state.y,
