@@ -196,6 +196,38 @@ function clash(a, b) {
   return shareTile(a.tiles, b.tiles) || shareTile(a.exits, b.tiles) || shareTile(a.tiles, b.exits);
 }
 
+// How many separate pieces the harbour falls into with these stretches closed.
+function piecesWithout(stretches) {
+  const closed = new Set();
+  for (const stretch of stretches) for (const t of stretch.tiles) closed.add(t.row * COLS + t.col);
+  let pieces = 0;
+  for (const start of FREE_TILES) {
+    if (closed.has(start.row * COLS + start.col)) continue;
+    pieces++;
+    const queue = [start];
+    closed.add(start.row * COLS + start.col);
+    for (let head = 0; head < queue.length; head++) {
+      const { col, row } = queue[head];
+      for (const [dc, dr] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const key = (row + dr) * COLS + col + dc;
+        if (solid(col + dc, row + dr) || closed.has(key)) continue;
+        closed.add(key);
+        queue.push({ col: col + dc, row: row + dr });
+      }
+    }
+  }
+  return pieces;
+}
+
+// Do these stretches together close a way round that each of them alone would
+// leave open? (One on the quay and one on the gangway above it do.) If they
+// do, the harbour falls into more pieces than they account for one by one.
+function closesTheWayRound(stretches) {
+  let alone = 0;
+  for (const stretch of stretches) alone += piecesWithout([stretch]) - 1;
+  return piecesWithout(stretches) - 1 > alone;
+}
+
 // --- random numbers: an integer generator whose whole state is state.rng ---
 
 function seedToRng(seed) {
@@ -341,9 +373,12 @@ function startWave(s) {
   const here = courierTile(s);
   const goal = s.carrying ? s.drop : s.parcel;
   const aimed = roll(s, WAVE_AIMED_OF) < WAVE_AIMED;
+  const marked = s.waves.map((w) => STRETCHES[w.stretch]);
   const clear = [];
   for (let i = 0; i < STRETCHES.length; i++) {
-    if (!s.waves.some((w) => clash(STRETCHES[w.stretch], STRETCHES[i]))) clear.push(i);
+    if (marked.some((stretch) => clash(stretch, STRETCHES[i]))) continue;
+    if (marked.length > 0 && closesTheWayRound([...marked, STRETCHES[i]])) continue; // there is always a second way round
+    clear.push(i);
   }
   let choices = clear.filter((i) => stretchDistance(STRETCHES[i], here) <= WAVE_NEAR);
   if (aimed) {
