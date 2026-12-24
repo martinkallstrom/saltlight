@@ -23,6 +23,7 @@ import {
   WAVE_WARNING,
   WAVE_SWEEP,
   WASH_TICKS,
+  storm,
 } from './game.js';
 
 const FONT = 'system-ui, sans-serif';
@@ -60,6 +61,19 @@ const FOAM = '204, 224, 250'; // waves and their warnings: pale and cold
 
 const LIGHTHOUSE = { x: 18.5 * TILE, y: OFFSET_Y + 3.35 * TILE }; // the foot of the tower, on a rock in open water
 const BEAM_TURN = 560; // ticks for one turn of the lighthouse beam
+
+// The storm, as the picture needs it. ROUGH_SUM[t] adds up the storm of every
+// tick before t. Things that move faster in rough weather run on a clock that
+// includes it, so they speed up smoothly and never jump.
+const ROUGH_SUM = [0];
+for (let t = 0; t <= SESSION_TICKS; t++) ROUGH_SUM.push(ROUGH_SUM[t] + storm(t) / 100);
+
+// How rough it is, 0..1, and the weather's own clock.
+function weather(time) {
+  const t = Math.min(SESSION_TICKS, Math.floor(time));
+  const rough = mix(storm(t), storm(t + 1), time - t) / 100;
+  return { rough, clock: time * 0.8 + mix(ROUGH_SUM[t], ROUGH_SUM[t + 1], time - t) * 0.9 };
+}
 
 // --- small helpers ---
 
@@ -119,25 +133,40 @@ for (let row = 0; row < ROWS; row++) {
 
 // --- water ---
 
-function drawWater(ctx, frame, time, lamp) {
+function drawWater(ctx, frame, time, lamp, rough) {
   const depth = ctx.createLinearGradient(0, 0, 0, frame.height);
   depth.addColorStop(0, WATER_TOP);
   depth.addColorStop(1, WATER_BOTTOM);
   ctx.fillStyle = depth;
   ctx.fillRect(0, 0, frame.width, frame.height);
 
-  // Short pale strokes that drift and breathe: the swell catching what light there is.
+  // Short pale strokes that drift and breathe: the swell catching what light
+  // there is. Few and faint in a calm sea, many and long in the storm.
   ctx.fillStyle = WAVELET;
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 60 + rough * 110; i++) {
     const y = Math.floor(noise(i * 3 + 1) * frame.height);
     const drift = time * (0.05 + noise(i * 3 + 2) * 0.06);
     const x = ((noise(i * 3) * frame.width + drift) % (frame.width + 40)) - 20;
-    const length = 6 + noise(i * 7) * 16;
+    const length = (6 + noise(i * 7) * 16) * (0.8 + rough * 0.9);
     const swell = 0.5 + 0.5 * Math.sin(time * 0.03 + i * 1.7);
     ctx.globalAlpha = 0.25 + swell * 0.75;
-    ctx.fillRect(x, y, length * (0.6 + swell * 0.4), 1);
+    ctx.fillRect(x, y, length * (0.6 + swell * 0.4), 1 + rough * swell);
   }
   ctx.globalAlpha = 1;
+
+  // Whitecaps: crests that break and vanish. Only a rough sea has them.
+  for (let i = 0; i < rough * 34; i++) {
+    const life = 46 + noise(i + 700) * 40;
+    const at = time + noise(i + 720) * life;
+    const cycle = Math.floor(at / life);
+    const age = (at % life) / life;
+    const x = noise(i * 53 + cycle * 19) * frame.width + age * 14;
+    const y = noise(i * 59 + cycle * 23) * frame.height;
+    const width = (7 + noise(i * 61 + cycle) * 12) * Math.sin(age * Math.PI);
+    ctx.fillStyle = `rgba(${FOAM}, ${(Math.sin(age * Math.PI) * rough * 0.4).toFixed(3)})`;
+    ctx.fillRect(x - width / 2, y, width, 1.5);
+    ctx.fillRect(x + width * 0.1, y + 3, width * 0.7, 1);
+  }
 
   // The lantern on the water: a low warm smear, much weaker than on the deck.
   const glow = ctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, LIGHT_RADIUS * 0.75 * lamp.power);
@@ -406,9 +435,9 @@ function drawWaves(ctx, state, time) {
 // --- rain ---
 
 // Rings where drops land: small and quick on the planks, wider and slower on water.
-function drawSplashes(ctx, time, lamp) {
+function drawSplashes(ctx, time, lamp, rough) {
   ctx.lineWidth = 1;
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 18 + rough * 82; i++) {
     const period = 26 + Math.floor(noise(i + 900) * 16);
     const clock = time + noise(i + 950) * period;
     const cycle = Math.floor(clock / period);
@@ -433,14 +462,15 @@ function drawSplashes(ctx, time, lamp) {
   }
 }
 
-function drawRain(ctx, frame, time, lamp) {
-  const lean = -0.24; // sideways travel per unit of fall
+// Light and nearly upright when it is calm; thick, fast and slanting in the storm.
+function drawRain(ctx, frame, time, lamp, rough) {
+  const lean = -0.14 - rough * 0.42; // sideways travel per unit of fall
   const cool = [];
   ctx.lineWidth = 1;
   ctx.lineCap = 'butt';
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 50 + rough * 200; i++) {
     const speed = 6 + noise(i + 40) * 3;
-    const length = 9 + noise(i + 80) * 9;
+    const length = (9 + noise(i + 80) * 9) * (0.8 + rough * 0.6);
     const fall = (noise(i) * (frame.height + 40) + time * speed) % (frame.height + 40);
     const y = fall - 20;
     const x = ((noise(i + 20) * (frame.width + 100) + fall * lean) % (frame.width + 100) + frame.width + 100) % (frame.width + 100) - 10;
@@ -599,6 +629,7 @@ function drawHud(ctx, state, frame) {
 export function render(ctx, state, frame) {
   const prev = frame.prev || state;
   const time = prev.tick + frame.alpha; // rain and light move with the simulation, so a paused game holds still
+  const { rough, clock } = weather(time); // the storm coming in: 0 calm, 1 full storm
   const x = mix(prev.x, state.x, frame.alpha);
   const y = mix(prev.y, state.y, frame.alpha) + OFFSET_Y;
   // The lantern, held at the courier's side. A wave all but puts it out; it
@@ -606,11 +637,11 @@ export function render(ctx, state, frame) {
   const doused = state.wash ? 1 - (state.wash.age / WASH_TICKS) ** 2 : 0;
   const lamp = { x: x + COURIER_SIZE - 1, y: y + 7, power: 1 - doused * 0.5 };
 
-  drawWater(ctx, frame, time, lamp);
+  drawWater(ctx, frame, clock, lamp, rough);
   drawLighthouse(ctx, time);
   drawDeckFronts(ctx);
   drawDeck(ctx, lamp, time);
-  drawSplashes(ctx, time, lamp);
+  drawSplashes(ctx, clock, lamp, rough);
   drawWaves(ctx, state, time);
   if (state.drop) drawDropoff(ctx, state.drop, time, lamp);
   drawDelivery(ctx, state);
@@ -621,7 +652,7 @@ export function render(ctx, state, frame) {
   }
   drawCourier(ctx, state, x, y, lamp, time);
   drawBeam(ctx, time);
-  drawRain(ctx, frame, time, lamp);
+  drawRain(ctx, frame, clock, lamp, rough);
   drawVignette(ctx, frame);
   drawHud(ctx, state, frame);
 }
