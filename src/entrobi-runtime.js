@@ -337,6 +337,8 @@ export function run({ game, render, build = 'dev', root = document }) {
     } else {
       session.step(readInput());
       if (session.over) finishPlay();
+      // A copy for the page to keep. A frame that is being closed has no time to send one.
+      else if (session.tick % 120 === 0) post('session', { replay: session.replay({ reason: 'quit' }), so_far: true });
     }
   }
 
