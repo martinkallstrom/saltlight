@@ -1,15 +1,16 @@
 # The Entrobi builder. It turns commits into builds people can play, checks pull requests
 # against the standard, reruns their replays, and merges the ones that won the vote.
 #
-# Add two repository secrets: ENTROBI_URL and ENTROBI_BUILDER_TOKEN.
-# The token is shown once, when the game is started on Entrobi.
+# There is nothing to set up here: it signs in to Entrobi as this repository. Set the repository's
+# address in the game's settings on Entrobi, and install the Entrobi app on it so that a vote starts
+# the builder at once. Without the app it runs on every push and on the schedule below.
 
 name: Entrobi builder
 
 on:
   push:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
 
 concurrency:
@@ -18,6 +19,10 @@ concurrency:
 
 permissions:
   contents: write
+  id-token: write
+
+env:
+  ENTROBI_URL: ${{ vars.ENTROBI_URL || 'https://entrobi.com' }}
 
 jobs:
   build:
@@ -33,11 +38,6 @@ jobs:
           node-version: 22
       - name: Fetch the builder
         run: curl -fsSL "$ENTROBI_URL/dl/entrobi-builder.mjs" -o "$RUNNER_TEMP/entrobi-builder.mjs"
-        env:
-          ENTROBI_URL: ${{ secrets.ENTROBI_URL }}
       # --docker keeps the code of a pull request away from this job's tokens.
       - name: Build, check and merge
         run: node "$RUNNER_TEMP/entrobi-builder.mjs" --push --docker
-        env:
-          ENTROBI_URL: ${{ secrets.ENTROBI_URL }}
-          ENTROBI_BUILDER_TOKEN: ${{ secrets.ENTROBI_BUILDER_TOKEN }}
