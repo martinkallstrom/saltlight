@@ -6,10 +6,11 @@
 <title>Saltlight</title>
 <style>
   :root {
-    --page: #b7bcc3;
-    --veil: rgba(223, 227, 231, 0.88);
-    --ink: #16181b;
-    --line: #3b4149;
+    --page: #060b14;
+    --veil: rgba(7, 13, 24, 0.8);
+    --ink: #e2e9f3;
+    --line: #93a3ba;
+    --paper: #0a111d;
     --unit: 1px;
   }
   * { box-sizing: border-box; }
@@ -60,7 +61,7 @@
     font-weight: 600;
     cursor: pointer;
   }
-  button:hover, button:focus-visible { background: var(--ink); color: #fff; outline: none; }
+  button:hover, button:focus-visible { background: var(--ink); color: var(--paper); outline: none; }
 
   .tag, .toast {
     padding: 0.3em 0.6em;
@@ -77,13 +78,13 @@
     bottom: max(4%, env(safe-area-inset-bottom));
     width: clamp(104px, 22%, 190px);
     aspect-ratio: 1;
-    border: 1.5px solid rgba(59, 65, 73, 0.55);
+    border: 1.5px solid rgba(147, 163, 186, 0.5);
     border-radius: 50%;
-    background: rgba(223, 227, 231, 0.4);
+    background: rgba(10, 17, 29, 0.35);
     touch-action: none;
   }
   .pad { left: max(3%, env(safe-area-inset-left)); }
-  .pad i { position: absolute; width: 20%; height: 20%; background: rgba(59, 65, 73, 0.5); }
+  .pad i { position: absolute; width: 20%; height: 20%; background: rgba(147, 163, 186, 0.45); }
   .pad i:nth-child(1) { left: 40%; top: 9%; }
   .pad i:nth-child(2) { left: 40%; bottom: 9%; }
   .pad i:nth-child(3) { left: 9%; top: 40%; }

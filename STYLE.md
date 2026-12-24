@@ -4,16 +4,18 @@ Saltlight is a harbour game growing out of grey boxes: a courier delivering parc
 
 ## Art direction
 
-Still mostly grey boxes, with the first two flat colours: water and wood. Nothing here is final art, and it should not pretend to be.
+A harbour at night, in the rain. Deep blues, and one warm light.
 
-- Water is one flat muted blue. Piers are one flat wood tone with plank seams that lie across the way the pier runs, a darker front edge and a soft shadow on the water, so they read as raised decks.
-- Crates are grey blocks with a lighter top face and a darker front face. The courier is a mid-grey box.
-- No other colour. The only near-black is the text.
-- Things are told apart by shape and outline, never by colour. The parcel is a small solid box tied with string. The drop-off is a hollow dashed square with heavy corners.
-- One typeface, `system-ui`. Score top left, time left top right, drawn on the canvas.
-- The view is 640 by 360 units (16:9): 20 by 11 tiles of 32 units. The page scales it to fill the frame and letterboxes the rest.
-- Motion is small and useful: a ring where a parcel was delivered, a slow pulse on the drop-off. No sound yet.
-- Overlays (start, end, replay label) are plain HTML over the canvas, quiet, and respect `prefers-reduced-motion`.
+- The palette is deep blue: near-black navy water, slate-blue planks, pale blue-white for rain, foam and text. No purple, no neon, nothing saturated.
+- The only warm thing in the picture is the lantern the courier carries. It lights the planks around it in amber, picks out the rain that falls through it and leaves a faint smear on the water. Everything else stays cold. Do not add a second warm light; if something new needs to glow, make it pale and cool like the lighthouse lamp.
+- How the light is done: the deck (planks and crates) is painted in daylight colours and then multiplied by the light that reaches it, amber near the lantern and dim blue far away. Paint new things that stand on the deck in daylight colours inside that pass and they are lit for free. Water, rain and scenery are painted directly.
+- The planks are wet: thin glints along the seams near the lantern, and small rings where drops land. On the water the rings are wider and slower.
+- Scenery stays out of the way: a small lighthouse on a rock in open water, with a pale lamp and a faint beam that sweeps the harbour.
+- What the player must find is always readable in the dark. The parcel is pale paper, a small solid box tied with string. The drop-off is a hollow dashed square with heavy corners, chalk-pale. They are told apart by shape, not colour, and both warm up as the lantern nears.
+- The courier is still a box, and crates are still boxes with a lighter top and a darker front. Shapes are flat and square-edged; the atmosphere comes from light, not detail.
+- One typeface, `system-ui`. Score top left, time left top right, pale on the dark.
+- The view is 640 by 360 units (16:9): 20 by 11 tiles of 32 units. The page scales it to fill the frame and letterboxes the rest in near-black navy.
+- Rain, light and scenery move with the simulation's clock, so a paused game holds still. Overlays (start, end, replay label) are plain HTML over the canvas, quiet, and respect `prefers-reduced-motion`. No sound yet.
 
 ## Game design
 
