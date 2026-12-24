@@ -3,8 +3,9 @@
 //
 //   node tools/autoplay.mjs --seed <n> [--ticks <n>] --out <file> [--note <text>]
 //
-// How it plays: find the shortest walk over free tiles to the target (the
-// parcel, then the drop-off) and hold the direction of its first step.
+// How it plays: find the shortest walk over pier tiles to the target (the
+// parcel, then the drop-off) and hold the direction of its first step. Only
+// '.' in the map can be walked on, so water and crates are walked around.
 
 import * as game from '../src/game.js';
 import { Session, INPUT } from '../src/core.js';

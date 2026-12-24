@@ -9,8 +9,11 @@
 import { TILE, COLS, ROWS, MAP, COURIER_SIZE, SESSION_TICKS } from './game.js';
 
 const INK = '#16181b'; // the only near-black; used for text
-const GROUND = '#dfe3e7';
-const GRID = '#d0d5db';
+const WATER = '#93a9b8'; // the first two flat colours: water and wood
+const WOOD = '#c2aa88';
+const WOOD_SEAM = '#ad9574';
+const WOOD_FRONT = '#8b775c';
+const WATER_SHADE = 'rgba(38, 58, 76, 0.2)';
 const BLOCK_TOP = '#a9b0b8';
 const BLOCK_FRONT = '#7d848d';
 const BLOCK_EDGE = '#6a717a';
@@ -27,12 +30,61 @@ function mix(a, b, t) {
   return a + (b - a) * t;
 }
 
-function drawGround(ctx, frame) {
-  ctx.fillStyle = GROUND;
+// A pier tile is open planking or planking with a crate on it.
+function isPier(col, row) {
+  return col >= 0 && row >= 0 && col < COLS && row < ROWS && MAP[row][col] !== '~';
+}
+
+// Planks lie across the way a pier runs. A tile on a pier that runs left to
+// right gets upright seams; one on a pier that runs up and down gets level ones.
+function runsAcross(col, row) {
+  let across = 1;
+  let along = 1;
+  for (let c = col - 1; isPier(c, row); c--) across++;
+  for (let c = col + 1; isPier(c, row); c++) across++;
+  for (let r = row - 1; isPier(col, r); r--) along++;
+  for (let r = row + 1; isPier(col, r); r++) along++;
+  return across > along;
+}
+
+function drawWater(ctx, frame) {
+  ctx.fillStyle = WATER;
   ctx.fillRect(0, 0, frame.width, frame.height);
-  ctx.fillStyle = GRID;
-  for (let col = 1; col < COLS; col++) ctx.fillRect(col * TILE, 0, 1, frame.height);
-  for (let row = 1; row < ROWS; row++) ctx.fillRect(0, OFFSET_Y + row * TILE, frame.width, 1);
+}
+
+function drawPiers(ctx) {
+  // The front edge and its shadow on the water, so the piers have thickness.
+  for (let row = 0; row < ROWS; row++) {
+    for (let col = 0; col < COLS; col++) {
+      if (!isPier(col, row) || isPier(col, row + 1)) continue;
+      const x = col * TILE;
+      const y = OFFSET_Y + (row + 1) * TILE;
+      ctx.fillStyle = WATER_SHADE;
+      ctx.fillRect(x, y, TILE, 10);
+      ctx.fillStyle = WOOD_FRONT;
+      ctx.fillRect(x, y, TILE, 5);
+    }
+  }
+  for (let row = 0; row < ROWS; row++) {
+    for (let col = 0; col < COLS; col++) {
+      if (!isPier(col, row)) continue;
+      const x = col * TILE;
+      const y = OFFSET_Y + row * TILE;
+      ctx.fillStyle = WOOD;
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = WOOD_SEAM;
+      if (runsAcross(col, row)) {
+        for (let i = 0; i < TILE; i += 8) ctx.fillRect(x + i, y, 1, TILE);
+      } else {
+        for (let i = 0; i < TILE; i += 8) ctx.fillRect(x, y + i, TILE, 1);
+      }
+      // A darker line wherever the planking meets the water.
+      ctx.fillStyle = WOOD_FRONT;
+      if (!isPier(col, row - 1)) ctx.fillRect(x, y, TILE, 1);
+      if (!isPier(col - 1, row)) ctx.fillRect(x, y, 1, TILE);
+      if (!isPier(col + 1, row)) ctx.fillRect(x + TILE - 1, y, 1, TILE);
+    }
+  }
 }
 
 // A block: a lighter top face and a darker front face, so it reads as a box.
@@ -48,7 +100,7 @@ function drawBlock(ctx, x, y, size, front, top, side, edge) {
   ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
 }
 
-function drawObstacles(ctx) {
+function drawCrates(ctx) {
   for (let row = 0; row < ROWS; row++) {
     for (let col = 0; col < COLS; col++) {
       if (MAP[row][col] !== '#') continue;
@@ -136,8 +188,9 @@ function drawHud(ctx, state, frame) {
 }
 
 export function render(ctx, state, frame) {
-  drawGround(ctx, frame);
-  drawObstacles(ctx);
+  drawWater(ctx, frame);
+  drawPiers(ctx);
+  drawCrates(ctx);
   if (state.drop) drawDropoff(ctx, state.drop, state.tick);
   drawDelivery(ctx, state);
   if (state.parcel) {
