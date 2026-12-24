@@ -1,0 +1,10 @@
+{
+  "entrobi": 0,
+  "name": "saltlight",
+  "setup": "npm ci",
+  "build": "npm run build",
+  "out": "dist",
+  "play": "node tools/play.mjs",
+  "replay": "node tools/replay.mjs",
+  "game": "saltlight"
+}

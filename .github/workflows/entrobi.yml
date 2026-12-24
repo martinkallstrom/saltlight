@@ -1,0 +1,43 @@
+# The Entrobi builder. It turns commits into builds people can play, checks pull requests
+# against the standard, reruns their replays, and merges the ones that won the vote.
+#
+# Add two repository secrets: ENTROBI_URL and ENTROBI_BUILDER_TOKEN.
+# The token is shown once, when the game is started on Entrobi.
+
+name: Entrobi builder
+
+on:
+  push:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: entrobi-builder
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch the builder
+        run: curl -fsSL "$ENTROBI_URL/dl/entrobi-builder.mjs" -o "$RUNNER_TEMP/entrobi-builder.mjs"
+        env:
+          ENTROBI_URL: ${{ secrets.ENTROBI_URL }}
+      # --docker keeps the code of a pull request away from this job's tokens.
+      - name: Build, check and merge
+        run: node "$RUNNER_TEMP/entrobi-builder.mjs" --push --docker
+        env:
+          ENTROBI_URL: ${{ secrets.ENTROBI_URL }}
+          ENTROBI_BUILDER_TOKEN: ${{ secrets.ENTROBI_BUILDER_TOKEN }}

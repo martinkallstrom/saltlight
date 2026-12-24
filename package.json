@@ -1,0 +1,14 @@
+{
+  "name": "saltlight",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Saltlight: a courier delivering parcels, drawn as grey boxes.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node tools/selftest.mjs"
+  }
+}
