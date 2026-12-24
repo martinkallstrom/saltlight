@@ -179,6 +179,27 @@ function drawWater(ctx, frame, time, lamp, rough) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
+// Lightning far out at sea, twice in a round: as the storm breaks and once
+// near the end. It lights the water and not the deck, so for a moment the
+// piers stand dark against it and nothing on them changes. It comes up softly
+// and dies away; it must never flicker.
+const FLASHES = [{ tick: 1866, x: 120 }, { tick: 2394, x: 470 }];
+const FLASH_RISE = 4;
+const FLASH_FADE = 44;
+
+function drawLightning(ctx, frame, time) {
+  for (const flash of FLASHES) {
+    const age = time - flash.tick;
+    if (age < 0 || age > FLASH_FADE) continue;
+    const power = age < FLASH_RISE ? age / FLASH_RISE : (1 - (age - FLASH_RISE) / (FLASH_FADE - FLASH_RISE)) ** 2;
+    const sky = ctx.createRadialGradient(flash.x, -60, 0, flash.x, -60, 560);
+    sky.addColorStop(0, `rgba(${FOAM}, ${(0.3 * power).toFixed(3)})`);
+    sky.addColorStop(1, `rgba(${FOAM}, ${(0.05 * power).toFixed(3)})`);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, frame.width, frame.height);
+  }
+}
+
 // --- the lighthouse: scenery on a rock in open water ---
 
 function drawLighthouse(ctx, time) {
@@ -762,6 +783,7 @@ export function render(ctx, state, frame) {
   const lamp = { x: x + COURIER_SIZE - 1, y: y + 7, power: 1 - doused * 0.5 };
 
   drawWater(ctx, frame, clock, lamp, rough);
+  drawLightning(ctx, frame, time);
   drawLighthouse(ctx, time);
   if (state.adrift) drawAdrift(ctx, state, frame.alpha, time, lamp, false);
   drawDeckFronts(ctx);
